@@ -1,0 +1,1 @@
+"""Artifact-specific exception definitions."""

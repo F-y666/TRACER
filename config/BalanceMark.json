@@ -1,0 +1,18 @@
+{
+  "algorithm_name": "BalanceMark",
+  "delta": 1.5,
+  "repeat_penalty": 1.5,
+  "seed": 42,
+  "lm_prefix_len": 10,
+  "lm_top_k": -1,
+  "top_k": 1000,
+  "random_permutation_num": 100,
+  "max_confidence_lbd": 0.5,
+  "message_model_strategy": "vanilla",
+  "public_lm_model_name": "same",
+  "public_lm_tokenizer_name": "same",
+  "hash_prefix_len": 1,
+  "decode_batch_size": 16,
+  "suppress_eos": true,
+  "min_eos_suppression_length": 10000
+}

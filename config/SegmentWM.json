@@ -1,0 +1,14 @@
+{
+  "algorithm_name": "SegmentWM",
+  "mode": "rs",
+  "gamma": 0.5,
+  "delta": 6.0,
+  "hash_key": 35317,
+  "prefix_length": 1,
+  "z_threshold": 4.0,
+  "p_threshold": 1e-5,
+  "segments_num": 4,
+  "gf_segments_num": 6,
+  "segment_bit": 8,
+  "payload_bits": "00000110100111110110101111000111"
+}

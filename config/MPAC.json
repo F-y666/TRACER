@@ -1,0 +1,19 @@
+{
+  "algorithm_name": "MPAC",
+  "gamma": 0.25,
+  "delta": 2.0,
+  "z_threshold": 4.0,
+  "hash_key": 15485863,
+  "seeding_scheme": "lefthash",
+  "select_green_tokens": true,
+  "message_length": 4,
+  "code_length": 4,
+  "base": 4,
+  "use_position_prf": true,
+  "use_fixed_position": false,
+  "ignore_repeated_ngrams": false,
+  "normalizers": [
+    "unicode"
+  ],
+  "message": "0000"
+}

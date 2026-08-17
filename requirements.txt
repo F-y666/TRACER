@@ -1,0 +1,9 @@
+transformers>=4.46,<5
+datasets
+numpy
+scipy
+galois
+tqdm
+nltk
+openai==0.28
+accelerate

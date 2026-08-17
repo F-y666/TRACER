@@ -1,0 +1,1 @@
+from .segmentwm import SegmentWM, SegmentWMConfig
