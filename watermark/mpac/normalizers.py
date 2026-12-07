@@ -12,6 +12,7 @@ from functools import cache
 import re
 import unicodedata
 from . import homoglyphs as hg
+from utils.nltk_data import register_project_nltk_data, word_tokenize
 
 
 def normalization_strategy_lookup(strategy_name: str) -> object:
@@ -171,10 +172,14 @@ class TrueCaser:
             self.nlp = spacy.load("en_core_web_sm")
             self.normalize_fn = self._spacy_truecasing
         else:
-            from nltk import pos_tag, word_tokenize  # noqa
             import nltk
 
-            nltk.download("punkt")
+            data_dir = register_project_nltk_data()
+            try:
+                word_tokenize("A sentence.")
+            except LookupError:
+                nltk.download("punkt", download_dir=data_dir)
+                nltk.download("punkt_tab", download_dir=data_dir)
             nltk.download("averaged_perceptron_tagger")
             nltk.download("universal_tagset")
             self.normalize_fn = self._nltk_truecasing
@@ -195,12 +200,8 @@ class TrueCaser:
         return truecased_str
 
     def _nltk_truecasing(self, random_capitalized_string: str):
-        from nltk import pos_tag, word_tokenize
-        import nltk
+        from nltk import pos_tag
 
-        nltk.download("punkt")
-        nltk.download("averaged_perceptron_tagger")
-        nltk.download("universal_tagset")
         POS = ["NNP", "NNPS"]
 
         tagged_text = pos_tag(word_tokenize(random_capitalized_string.lower()))

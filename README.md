@@ -1,117 +1,63 @@
-# Reproducibility Artifact
+# TRACER: Multi-Bit Watermarking for LLMs via Bucket-Level Arithmetic Coding
 
-This repository contains the implementation and experiment drivers needed to
-evaluate the paper's multi-bit LLM watermarking method and its four baselines:
-BalanceMark, MPAC, SegmentWM, and WaterMod.
+## Project structure
 
-The repository intentionally excludes model checkpoints, evaluation datasets,
-prior experiment outputs, caches, logs, and virtual environments.  Those
-resources must be obtained separately as described below.
-
-## Contents
-
-- `watermark/ac_arithmetic/`: the ACArithmetic implementation. The public
-  entry point is `ac_arithmetic_final.py`; historical entry points and
-  development copies are not included.
-- `watermark/{balance_mark,mpac,segmentwm,watermod}/`: implementations of the
-  four baselines used in the paper.
-- `config/`: configurations for the proposed method and baselines.
-- `evaluation/`: generation, robustness, detectability, calibration, and
-  result-summary utilities used by the supplied experiment drivers.
-- `scripts/experiments/ac/`: ACArithmetic robustness, window-grid, rescoring,
-  and paper-table drivers.
-- `scripts/experiments/baselines/`: robustness drivers for each baseline on
-  C4 and CNN/DailyMail.
-
-Some supporting files under `watermark/ac_arithmetic/` provide shared coding
-and decoding primitives imported by the public entry point. They are not
-alternate ACArithmetic implementations.
+| Path | Contents |
+|---|---|
+| `watermark/tracer/` and `config/tracer.json` | Generation, extraction, and default settings |
+| `watermark/` and `config/` | Implementations and settings for MPAC, SegmentWM, BalanceMark, and WaterMod |
+| `evaluation/experiments/` | Experiment protocols, evaluators, and aggregation |
+| `scripts/experiments/tracer/` and `scripts/experiments/baselines/` | Shell launchers for TRACER and the four baselines |
 
 ## Environment
 
-The experiments require Python 3.10+ and a CUDA-capable PyTorch installation
-for the paper-scale runs.  Create an environment, install a PyTorch build
-appropriate for the local CUDA version, and then install the remaining
-packages:
+Use Python 3.11. Install a PyTorch build for your CUDA environment before installing the remaining dependencies.
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate                 # Windows PowerShell: .venv\\Scripts\\Activate.ps1
-pip install --upgrade pip
-pip install torch --index-url https://download.pytorch.org/whl/cu124
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 ```
 
-The exact PyTorch index URL must match the local CUDA environment.  CPU runs
-are useful for inspection and small tests, but paper-scale reproduction needs
-one or more GPUs.
+Run the examples from the repository root. Set `PYTHON_BIN` if your environment uses a different Python executable.
 
-## External resources
+## Datasets and models
 
-No model weights or datasets are distributed with this artifact.  Before a
-generation-based run, obtain the model checkpoint and the C4 and
-CNN/DailyMail evaluation files permitted by their respective licenses.  Place
-them outside the repository (recommended), then pass their locations through
-the `--model_path` and `--data_path` options accepted by the Python runners.
+The repository ships with directory placeholders. Place your own copies at these paths, or pass `--data` and `--model` to the generation launcher.
 
-For example, a small ACArithmetic run can be launched with explicit paths:
+| Dataset | Paper samples | JSON Lines file | Generation checkpoint |
+|---|---:|---|---|
+| C4 | 500 | `dataset/c4/processed_c4.json` | `models/Llama-3.1-8B` |
+| CNN/DailyMail | 200 | `dataset/cnn_dailymail/test-00000-of-00001.jsonl` | `models/Qwen2.5-7B-Instruct` |
+
+C4 rows use `prompt` and `reference_text`. CNN/DailyMail rows use `article` and `highlights`. Preserve the evaluation subset order. Place WordNet under `dataset/nltk_data/corpora/wordnet/` for synonym and concentrated insertion edits.
+
+## Run experiments
+
+Use `bash scripts/experiments/tracer/run.sh plan` to list the main, appendix, and rebuttal experiments. Each subcommand has `--help`. The baseline launchers are under `scripts/experiments/baselines/<method>/run.sh`. New TRACER runs are written under `evaluation/results/tracer/`.
+
+### 6.2 Clean Recovery and Extraction Efficiency
+
+TRACER selects the highest-logit candidate in the target bucket.
 
 ```bash
-python evaluation/examples/assess_robustness.py \
-  --algorithm ACArithmetic \
-  --dataset c4 \
-  --model_path /path/to/model \
-  --data_path /path/to/c4.json \
-  --max_samples 10 \
-  --max_new_tokens 300 \
-  --attack word_delete_pure \
-  --attack_ratio 0.10 \
-  --device cuda
+launcher=scripts/experiments/tracer/run.sh
+bash "$launcher" clean --dataset c4 --bits 16 --gpus 0
 ```
 
-The test data formats are implemented in `evaluation/dataset.py`.  The
-default paths in that file are placeholders and are not included in this
-repository.
+### 6.3 Payload-Agnostic Detection Performance
 
-## Running the experiment drivers
-
-Run all commands from the repository root.
-
-The primary ACArithmetic robustness driver is:
+Score generated pairs with the structural detector. Use `blind-detection --help` for baseline calibration and evaluation on a separate held-out negative split.
 
 ```bash
-bash scripts/experiments/ac/run_bucketac_16bit_nr_robustness_missing.sh
+bash "$launcher" blind-detection --dataset c4 --bits 16 --gpus 0
 ```
 
-It accepts environment variables such as `DATASETS`, `NR_PAIRS`, `MAX_SAMPLES`,
-`BUCKETAC_ROBUST_CUDA_VISIBLE_DEVICES`, and `OUTPUT_ROOT`.  For a small smoke
-run, for example:
+### 6.4 Robustness under Editing Attacks
+
+Generate the `n=8`, `R=2` layout. Use the reported `[Result Dir]` to locate the records and keep the adjacent `config.json` for replay.
 
 ```bash
-DATASETS=c4 NR_PAIRS=8:4 MAX_SAMPLES=10 \
-BUCKETAC_ROBUST_CUDA_VISIBLE_DEVICES=0 \
-bash scripts/experiments/ac/run_bucketac_16bit_nr_robustness_missing.sh
+bash "$launcher" clean --dataset c4 --bits 16 --n 8 --replicas 2 --gpus 0
+bash "$launcher" local-edits --records /path/to/run/sample_records.jsonl
 ```
 
-The parameter-search and full-attack drivers are in the same directory.
-The four baseline drivers are named
-`run_robustness_<baseline>_<dataset>.sh`.  Their default GPU IDs are those
-used in the original experiment environment; override `CUDA_VISIBLE_DEVICES`
-or edit the command-line option before running on another machine.
-
-`run_paper_robustness_pure_from_records.sh` and
-`run_ac32_paper_robustness_pure_reuse.sh` are re-scoring workflows.  They
-require prior, locally generated `sample_records.csv` files and therefore do
-not ship runnable input records in this artifact.
-
-## Outputs
-
-All generated files are written below `evaluation/results/` by default.  This
-directory is ignored by Git so that generated text, intermediate records,
-logs, and paper results are never accidentally added to a release.
-
-## Licenses
-
-The included toolkit code retains its original Apache-2.0 license in
-`LICENSE`.  The generalized Reed--Solomon dependency retains its own license
-at `generalizedReedSolomon/LICENSE`.
+Use `--dataset cnn_dailymail` for CNN/DailyMail, or `robust-layouts` to generate all four robust configurations. For the rebuttal's synchronization experiments, pass both datasets' `n=8`, `R=2` records to `sync-edits`. The `security-audit` stage reuses those edits and draws its natural negatives from the two files printed in its help.

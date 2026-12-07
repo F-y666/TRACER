@@ -8,7 +8,6 @@ from ..base import BaseConfig, BaseWatermark
 from utils.net_secret import get_net_secret_bit_length, resolve_net_secret_bits
 from .core import WatermarkDetector, WatermarkLogitsProcessor
 from utils.transformers_config import TransformersConfig
-from visualize.data_for_visualization import DataForVisualization
 
 
 class MPACConfig(BaseConfig):
@@ -367,51 +366,3 @@ class MPAC(BaseWatermark):
         if return_dict:
             return result
         return result["is_watermarked"], result["score"]
-
-    def get_data_for_visualization(self, text: str, *args, **kwargs):
-        detect_kwargs = dict(kwargs)
-        use_cached_metadata = self._resolve_cached_metadata_usage(
-            text, detect_kwargs.pop("use_cached_metadata", "auto")
-        )
-
-        message = detect_kwargs.pop("message", None)
-        if message is None and use_cached_metadata:
-            message = self._last_message
-        if message is not None:
-            message = self._normalize_message(message)
-
-        position = detect_kwargs.pop("position", None)
-        if position is None and use_cached_metadata:
-            position = self._last_sampled_positions
-
-        self.detector.position_increment = 0
-        if message is not None:
-            detect_kwargs["message"] = message
-        if position:
-            detect_kwargs["position"] = position
-
-        score_dict = self.detector.detect(
-            text=text,
-            return_prediction=False,
-            return_scores=True,
-            return_green_token_mask=True,
-            **detect_kwargs,
-        )
-
-        encoded_text = self.config.generation_tokenizer(
-            text, return_tensors="pt", add_special_tokens=False
-        )["input_ids"][0].to(self.config.device)
-        decoded_tokens = [
-            self.config.generation_tokenizer.decode(token_id.item()) for token_id in encoded_text
-        ]
-
-        prefix_length = self.detector.context_width - int(self.detector.self_salt)
-        green_mask = [int(flag) for flag in score_dict.get("green_token_mask", [])]
-        highlight_values = [-1] * max(prefix_length, 0) + green_mask
-
-        if len(highlight_values) < len(decoded_tokens):
-            highlight_values.extend([-1] * (len(decoded_tokens) - len(highlight_values)))
-        elif len(highlight_values) > len(decoded_tokens):
-            highlight_values = highlight_values[: len(decoded_tokens)]
-
-        return DataForVisualization(decoded_tokens, highlight_values)

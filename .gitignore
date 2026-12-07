@@ -1,0 +1,27 @@
+# Local data and checkpoints
+/dataset/**
+!/dataset/**/
+!/dataset/**/.gitkeep
+/models/**
+!/models/**/
+!/models/**/.gitkeep
+
+# Generated outputs and caches
+/evaluation/results/
+/evaluation/cache/
+/results/
+logs/
+*.log
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv*/
+
+# Local settings and OS metadata
+.env
+.env.*
+.idea/
+.vscode/
+.DS_Store
+._*
+Thumbs.db

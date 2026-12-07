@@ -18,7 +18,6 @@ from utils.net_secret import (
     resolve_net_secret_bits,
 )
 from utils.transformers_config import TransformersConfig
-from visualize.data_for_visualization import DataForVisualization
 from generalizedReedSolomon.generalizedreedsolo import Generalized_Reed_Solomon
 
 
@@ -123,34 +122,100 @@ class SegmentWMConfig(BaseConfig):
         _, _, symbol_bits, _, segments_num, gf_segments_num = candidates[0]
         return int(symbol_bits), int(segments_num), int(gf_segments_num)
 
+    @staticmethod
+    def _choose_paper_symbol_params_for_net_length(
+        net_secret_bit_length: int,
+        max_symbol_bits: int,
+        min_code_rate: float,
+        min_recovery_rate: float,
+    ) -> tuple[int, int, int]:
+        """Minimize encoded segment count under the paper's RS search rules.
+
+        The authors' released search covers 12--32 bits. Applying the same
+        constraints to longer messages is a rule-based extrapolation.
+        """
+        if net_secret_bit_length <= 0:
+            raise ValueError("net_secret_bit_length must be positive.")
+        if max_symbol_bits < 2:
+            raise ValueError("Paper RS selection requires at least two symbol bits.")
+        if not math.isfinite(min_code_rate) or not 0.0 <= min_code_rate <= 1.0:
+            raise ValueError("rs_min_code_rate must be finite and between 0 and 1.")
+        if not math.isfinite(min_recovery_rate) or not 0.0 <= min_recovery_rate < 0.5:
+            raise ValueError("rs_min_recovery_rate must be finite and in [0, 0.5).")
+
+        chosen: Optional[tuple[int, int, int]] = None
+        for symbol_bits in range(2, min(8, int(max_symbol_bits)) + 1):
+            if int(net_secret_bit_length) % symbol_bits:
+                continue
+            segments_num = int(net_secret_bit_length) // symbol_bits
+            # Respect the finite-field limit enforced by _validate_rs_params.
+            field_max_n = (2 ** symbol_bits) - 1
+            for gf_segments_num in range(segments_num + 2, field_max_n + 1, 2):
+                if segments_num / gf_segments_num < min_code_rate:
+                    continue
+                recovery_rate = (gf_segments_num - segments_num) / (2 * gf_segments_num)
+                if recovery_rate < min_recovery_rate:
+                    continue
+                if chosen is None or gf_segments_num < chosen[2]:
+                    chosen = (symbol_bits, segments_num, gf_segments_num)
+                # Larger n cannot improve this symbol width's objective.
+                break
+
+        if chosen is None:
+            raise ValueError(
+                "Cannot map requested net_secret_bit_length to valid paper-policy "
+                "SegmentWM RS parameters under the configured rate and field constraints."
+            )
+        return chosen
+
     def initialize_parameters(self) -> None:
         model_cfg = getattr(self.generation_model, "config", None)
         self.watermark_vocab_size = int(getattr(model_cfg, "vocab_size", self.vocab_size))
+        self.rs_parameter_policy = str(self.config_dict.get("rs_parameter_policy", "legacy")).strip().lower()
+        if self.rs_parameter_policy not in {"legacy", "paper"}:
+            raise ValueError("rs_parameter_policy must be either 'legacy' or 'paper'.")
+        self.config_dict["rs_parameter_policy"] = self.rs_parameter_policy
+        if self.rs_parameter_policy == "paper":
+            self.rs_min_code_rate = float(self.config_dict.get("rs_min_code_rate", 0.6))
+            self.rs_min_recovery_rate = float(self.config_dict.get("rs_min_recovery_rate", 0.15))
+            vocab_symbol_bits = int(math.floor(math.log2(max(2, self.watermark_vocab_size))))
+            self.rs_max_symbol_bits = min(
+                8, vocab_symbol_bits, int(self.config_dict.get("rs_max_symbol_bits", 8)),
+            )
+            self.config_dict.update(
+                rs_min_code_rate=self.rs_min_code_rate,
+                rs_min_recovery_rate=self.rs_min_recovery_rate,
+                rs_max_symbol_bits=self.rs_max_symbol_bits,
+            )
         net_secret_bit_length = get_net_secret_bit_length(self.config_dict)
         if net_secret_bit_length is not None:
             # Net-secret remapping is currently defined for the RS path only.
             self.config_dict["mode"] = "rs"
 
-            # Net-secret compatible mapping:
-            # pick an RS symbol width / message length pair that keeps the code
-            # decodable, instead of always forcing 8-bit symbols. Small secrets
-            # like 16 bits become fragile with k=2,n=3 because there is no real
-            # correction capability; require at least 2 parity symbols by default.
-            rs_ratio = float(self.config_dict.get("rs_redundancy_ratio", 1.5))
-            preferred_symbol_bits = int(self.config_dict.get("segment_bit", 8))
-            vocab_symbol_bits = max(
-                1,
-                int(math.floor(math.log2(max(2, int(self.watermark_vocab_size))))),
-            )
-            max_symbol_bits = min(int(preferred_symbol_bits), int(vocab_symbol_bits))
-            min_parity_symbols = int(self.config_dict.get("min_rs_parity_symbols", 2))
-            symbol_bits, segments_num, gf_segments_num = self._choose_symbol_params_for_net_length(
-                net_secret_bit_length=int(net_secret_bit_length),
-                preferred_symbol_bits=int(preferred_symbol_bits),
-                max_symbol_bits=int(max_symbol_bits),
-                rs_ratio=float(rs_ratio),
-                min_parity_symbols=int(min_parity_symbols),
-            )
+            if self.rs_parameter_policy == "paper":
+                symbol_bits, segments_num, gf_segments_num = self._choose_paper_symbol_params_for_net_length(
+                    net_secret_bit_length=int(net_secret_bit_length),
+                    max_symbol_bits=self.rs_max_symbol_bits,
+                    min_code_rate=self.rs_min_code_rate,
+                    min_recovery_rate=self.rs_min_recovery_rate,
+                )
+            else:
+                # Preserve the historical net-secret adapter and its defaults.
+                rs_ratio = float(self.config_dict.get("rs_redundancy_ratio", 1.5))
+                preferred_symbol_bits = int(self.config_dict.get("segment_bit", 8))
+                vocab_symbol_bits = max(
+                    1,
+                    int(math.floor(math.log2(max(2, int(self.watermark_vocab_size))))),
+                )
+                max_symbol_bits = min(int(preferred_symbol_bits), int(vocab_symbol_bits))
+                min_parity_symbols = int(self.config_dict.get("min_rs_parity_symbols", 2))
+                symbol_bits, segments_num, gf_segments_num = self._choose_symbol_params_for_net_length(
+                    net_secret_bit_length=int(net_secret_bit_length),
+                    preferred_symbol_bits=int(preferred_symbol_bits),
+                    max_symbol_bits=int(max_symbol_bits),
+                    rs_ratio=float(rs_ratio),
+                    min_parity_symbols=int(min_parity_symbols),
+                )
 
             self._validate_rs_params(
                 segment_bit=symbol_bits,
@@ -1481,19 +1546,3 @@ class SegmentWM(BaseWatermark):
             decode_profile["outer_total_detect_sec"] = detection_time_sec
             out["decode_profile"] = decode_profile
         return out if return_dict else (out["is_watermarked"], out["score"])
-
-    def get_data_for_visualization(self, text: str, *args, **kwargs) -> DataForVisualization:
-        encoded_text = self.config.generation_tokenizer(
-            text, return_tensors="pt", add_special_tokens=False
-        )["input_ids"][0].to(self.config.device)
-        decoded_tokens = [self.config.generation_tokenizer.decode(t.item()) for t in encoded_text]
-
-        # Keep visualization aligned with official detector indexing.
-        start_pos = self.config.prefix_length + 1
-        highlights = [-1] * min(start_pos, len(decoded_tokens))
-        codeword_len = self.utils.actual_codeword_len
-        for cur_pos in range(start_pos, len(encoded_text)):
-            ngram_tokens = encoded_text[cur_pos - self.config.prefix_length: cur_pos].tolist()
-            seg_idx = self.utils.assign_segment(ngram_tokens, codeword_len)
-            highlights.append(seg_idx)
-        return DataForVisualization(decoded_tokens, highlights)

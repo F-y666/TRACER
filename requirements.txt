@@ -1,9 +1,11 @@
 transformers>=4.46,<5
-datasets
+accelerate
 numpy
 scipy
 galois
-tqdm
 nltk
-openai==0.28
-accelerate
+tqdm
+sentencepiece
+sacrebleu
+rouge-score
+bert-score

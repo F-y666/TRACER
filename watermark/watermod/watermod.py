@@ -1,23 +1,3 @@
-# Reproducibility artifact source file.
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
-
-# ======================================================
-# watermod.py
-# Description: Implementation of WaterMod multi-bit
-#              watermarking without DAG gating.
-# ======================================================
-
 from __future__ import annotations
 
 import math
@@ -39,7 +19,6 @@ except ModuleNotFoundError:
 from ..base import BaseWatermark, BaseConfig
 from utils.net_secret import get_net_secret_bit_length, resolve_net_secret_bits
 from utils.transformers_config import TransformersConfig
-from visualize.data_for_visualization import DataForVisualization
 
 
 class WaterModConfig(BaseConfig):
@@ -657,32 +636,3 @@ class WaterMod(BaseWatermark):
         if return_dict:
             return result
         return result["is_watermarked"], result["score"]
-
-    def get_data_for_visualization(
-        self,
-        text: str,
-        *args,
-        **kwargs,
-    ) -> DataForVisualization:
-        prompt = kwargs.pop("prompt", None)
-        use_cached_ids = bool(kwargs.pop("use_cached_ids", True))
-        prepared_ids, score_start_index, _ = self._prepare_detection_ids(
-            text=text,
-            prompt=prompt,
-            use_cached_ids=use_cached_ids,
-        )
-        encoded_text = torch.tensor(prepared_ids, device=self.config.device)
-        detection_details = self._compute_detection_details(
-            encoded_text,
-            score_start_index=score_start_index,
-            prompt=prompt,
-        )
-        display_start = score_start_index if prompt else 0
-        decoded_tokens = [
-            self.config.generation_tokenizer.decode([token_id.item()])
-            for token_id in encoded_text
-        ]
-        return DataForVisualization(
-            decoded_tokens[display_start:],
-            detection_details["hit_flags"][display_start:],
-        )

@@ -492,9 +492,3 @@ class BalanceMark(BaseWatermark):
         if return_dict:
             return result
         return is_watermarked, match_rate
-
-    def get_data_for_visualization(self, text: str, *args, **kwargs):
-        raise NotImplementedError(
-            "BalanceMark visualization is not implemented yet. The official repository focuses on "
-            "generation and message decoding rather than token-level visualization."
-        )

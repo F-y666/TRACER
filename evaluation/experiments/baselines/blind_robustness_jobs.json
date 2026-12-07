@@ -1,0 +1,37 @@
+[
+  {"algorithm": "MPAC", "dataset": "c4", "attack": "Delete", "run_name": "20260522-171422_MPAC_c4"},
+  {"algorithm": "MPAC", "dataset": "c4", "attack": "Add", "run_name": "20260523-033953_MPAC_c4"},
+  {"algorithm": "MPAC", "dataset": "c4", "attack": "Syn.", "run_name": "20260523-141549_MPAC_c4"},
+  {"algorithm": "MPAC", "dataset": "c4", "attack": "Copy", "run_name": "20260524-005824_MPAC_c4"},
+  {"algorithm": "MPAC", "dataset": "cnn_dailymail", "attack": "Delete", "run_name": "20260524-101741_MPAC_cnn_dailymail"},
+  {"algorithm": "MPAC", "dataset": "cnn_dailymail", "attack": "Add", "run_name": "20260524-143510_MPAC_cnn_dailymail"},
+  {"algorithm": "MPAC", "dataset": "cnn_dailymail", "attack": "Syn.", "run_name": "20260524-184837_MPAC_cnn_dailymail"},
+  {"algorithm": "MPAC", "dataset": "cnn_dailymail", "attack": "Copy", "run_name": "20260524-230007_MPAC_cnn_dailymail"},
+
+  {"algorithm": "SegmentWM", "dataset": "c4", "attack": "Delete", "run_name": "20260519-115300_SegmentWM_c4"},
+  {"algorithm": "SegmentWM", "dataset": "c4", "attack": "Add", "run_name": "20260520-022507_SegmentWM_c4"},
+  {"algorithm": "SegmentWM", "dataset": "c4", "attack": "Syn.", "run_name": "20260520-162330_SegmentWM_c4"},
+  {"algorithm": "SegmentWM", "dataset": "c4", "attack": "Copy", "run_name": "20260522-071825_SegmentWM_c4"},
+  {"algorithm": "SegmentWM", "dataset": "cnn_dailymail", "attack": "Delete", "run_name": "20260513-025703_SegmentWM_cnn_dailymail"},
+  {"algorithm": "SegmentWM", "dataset": "cnn_dailymail", "attack": "Add", "run_name": "20260514-021609_SegmentWM_cnn_dailymail"},
+  {"algorithm": "SegmentWM", "dataset": "cnn_dailymail", "attack": "Syn.", "run_name": "20260516-080813_SegmentWM_cnn_dailymail"},
+  {"algorithm": "SegmentWM", "dataset": "cnn_dailymail", "attack": "Copy", "run_name": "20260419-080715_SegmentWM_cnn_dailymail"},
+
+  {"algorithm": "BalanceMark", "dataset": "c4", "attack": "Delete", "run_name": "20260522-133100_BalanceMark_c4"},
+  {"algorithm": "BalanceMark", "dataset": "c4", "attack": "Add", "run_name": "20260523-084656_BalanceMark_c4"},
+  {"algorithm": "BalanceMark", "dataset": "c4", "attack": "Syn.", "run_name": "20260524-044752_BalanceMark_c4"},
+  {"algorithm": "BalanceMark", "dataset": "c4", "attack": "Copy", "run_name": "20260525-003058_BalanceMark_c4"},
+  {"algorithm": "BalanceMark", "dataset": "cnn_dailymail", "attack": "Delete", "run_name": "20260418-040527_BalanceMark_cnn_dailymail"},
+  {"algorithm": "BalanceMark", "dataset": "cnn_dailymail", "attack": "Add", "run_name": "20260419-091146_BalanceMark_cnn_dailymail"},
+  {"algorithm": "BalanceMark", "dataset": "cnn_dailymail", "attack": "Syn.", "run_name": "20260420-165318_BalanceMark_cnn_dailymail"},
+  {"algorithm": "BalanceMark", "dataset": "cnn_dailymail", "attack": "Copy", "run_name": "20260513-021933_BalanceMark_cnn_dailymail"},
+
+  {"algorithm": "WaterMod", "dataset": "c4", "attack": "Delete", "run_name": "20260525-064531_WaterMod_c4"},
+  {"algorithm": "WaterMod", "dataset": "c4", "attack": "Add", "run_name": "20260525-161752_WaterMod_c4"},
+  {"algorithm": "WaterMod", "dataset": "c4", "attack": "Syn.", "run_name": "20260526-005016_WaterMod_c4"},
+  {"algorithm": "WaterMod", "dataset": "c4", "attack": "Copy", "run_name": "20260526-092620_WaterMod_c4"},
+  {"algorithm": "WaterMod", "dataset": "cnn_dailymail", "attack": "Delete", "run_name": "20260526-114101_WaterMod_cnn_dailymail"},
+  {"algorithm": "WaterMod", "dataset": "cnn_dailymail", "attack": "Add", "run_name": "20260526-152548_WaterMod_cnn_dailymail"},
+  {"algorithm": "WaterMod", "dataset": "cnn_dailymail", "attack": "Syn.", "run_name": "20260526-185244_WaterMod_cnn_dailymail"},
+  {"algorithm": "WaterMod", "dataset": "cnn_dailymail", "attack": "Copy", "run_name": "20260526-221907_WaterMod_cnn_dailymail"}
+]
