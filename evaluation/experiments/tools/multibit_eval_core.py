@@ -566,11 +566,11 @@ def _extract_algorithm_representation_summary(watermark, algorithm_name: str) ->
         )
         if message_length is not None:
             human_readable.append(
-                f"{int(message_length)} 个净比特先作为长度为 {int(message_length)} 的二进制消息处理"
+                f"The binary payload contains {int(message_length)} bits."
             )
         if base is not None and converted_message_length is not None:
             human_readable.append(
-                f"随后按 {int(base)} 进制重编码为 {int(converted_message_length)} 个内部符号"
+                f"Base-{int(base)} encoding produces {int(converted_message_length)} symbols."
             )
 
     elif algorithm_name == "WaterMod":
@@ -585,10 +585,10 @@ def _extract_algorithm_representation_summary(watermark, algorithm_name: str) ->
             }
         )
         if b is not None:
-            human_readable.append(f"{int(b)} 个净比特对应 b={int(b)}")
+            human_readable.append(f"The binary payload contains {int(b)} bits.")
         if k is not None and b_tilde is not None:
             human_readable.append(
-                f"随后映射为 {int(b_tilde)} 个 {int(k)} 进制内部符号"
+                f"The payload maps to {int(b_tilde)} base-{int(k)} symbols."
             )
 
     elif algorithm_name == "BalanceMark":
@@ -603,13 +603,13 @@ def _extract_algorithm_representation_summary(watermark, algorithm_name: str) ->
         )
         if message_code_len is not None:
             human_readable.append(
-                f"{int(net_secret_bit_length)} 个净比特按 {int(message_code_len)} bit 一组切分"
+                f"The {int(net_secret_bit_length)}-bit payload is split into {int(message_code_len)}-bit groups."
                 if net_secret_bit_length is not None
-                else f"净比特按 {int(message_code_len)} bit 一组切分"
+                else f"The payload is split into {int(message_code_len)}-bit groups."
             )
         if message_block_count is not None:
             human_readable.append(
-                f"当前映射为 {int(message_block_count)} 个内部 message id"
+                f"The groups map to {int(message_block_count)} message IDs."
             )
 
     elif algorithm_name == "SegmentWM":
@@ -629,18 +629,18 @@ def _extract_algorithm_representation_summary(watermark, algorithm_name: str) ->
         )
         if segment_bit is not None and segments_num is not None:
             bit_prefix = (
-                f"{int(net_secret_bit_length)} 个净比特"
+                f"The {int(net_secret_bit_length)}-bit payload"
                 if net_secret_bit_length is not None
-                else "净比特"
+                else "The payload"
             )
             human_readable.append(
-                f"{bit_prefix}按每段 {int(segment_bit)} bit 切分为 {int(segments_num)} 个内部符号"
+                f"{bit_prefix} is split into {int(segments_num)} symbols of {int(segment_bit)} bits each."
             )
         if gf_segments_num is not None:
-            human_readable.append(f"随后扩展为 RS 码长 {int(gf_segments_num)}")
+            human_readable.append(f"Reed-Solomon coding expands the payload to {int(gf_segments_num)} symbols.")
         if net_secret_padding_bits not in (None, 0):
             human_readable.append(
-                f"为对齐符号宽度，额外补了 {int(net_secret_padding_bits)} 个 padding bit"
+                f"Symbol alignment adds {int(net_secret_padding_bits)} padding bits."
             )
 
     elif algorithm_name == "tracer":
@@ -691,64 +691,66 @@ def _extract_algorithm_representation_summary(watermark, algorithm_name: str) ->
         )
         if payload_bits_length is not None:
             human_readable.append(
-                f"{int(payload_bits_length)} 个净比特先进入 ECC 与交织层"
+                f"The payload contains {int(payload_bits_length)} bits."
             )
         if ac_variant is not None:
             if ac_profile is not None and str(ac_profile) not in {"", "auto"}:
-                human_readable.append(f"当前 AC 变体为 {str(ac_variant)}.{str(ac_profile)}")
+                human_readable.append(f"The AC variant is {str(ac_variant)}.{str(ac_profile)}.")
             else:
-                human_readable.append(f"当前 AC 变体为 {str(ac_variant)}")
+                human_readable.append(f"The AC variant is {str(ac_variant)}.")
         if str(ac_profile) == "short16_v5_syncblock":
             if block_count is not None and block_anchor_length is not None and block_payload_bit_length is not None:
                 human_readable.append(
-                    f"随后拆成 {int(block_count)} 个 sync block，每块先发 {int(block_anchor_length)} token anchor，再发长度 {int(block_payload_bit_length)} bit 的短 AC payload"
+                    f"The payload uses {int(block_count)} syncblocks. Each has a "
+                    f"{int(block_anchor_length)}-token anchor and a {int(block_payload_bit_length)}-bit AC payload."
                 )
             if block_local_crc_bits is not None:
                 human_readable.append(
-                    f"每个 payload block 自带 {int(block_local_crc_bits)} bit local CRC/check"
+                    f"Each syncblock includes a {int(block_local_crc_bits)}-bit local check."
                 )
             if block_replicas is not None:
                 human_readable.append(
-                    f"每个逻辑 GF16 symbol 当前使用 {int(block_replicas)} 个远距 replica block"
+                    f"Each outer-code symbol uses {int(block_replicas)} spaced replicas."
                 )
         else:
             if frame_data_bits is not None:
                 if frame_data_bits_requested is not None and int(frame_data_bits_requested) != int(frame_data_bits):
                     human_readable.append(
-                        f"由于当前消息较短，frame data 区从请求的 {int(frame_data_bits_requested)} bit 自动收缩到 {int(frame_data_bits)} bit"
+                        f"Frame data width is reduced from {int(frame_data_bits_requested)} to {int(frame_data_bits)} bits."
                     )
                 else:
                     human_readable.append(
-                        f"随后按每帧 {int(frame_data_bits)} bit 的 data 区切分为固定长度 AC frame"
+                        f"Each frame carries {int(frame_data_bits)} data bits."
                     )
             if frame_sync_bits is not None and frame_tag_bits is not None:
                 human_readable.append(
-                    f"每帧额外携带 {int(frame_sync_bits)} bit sync 和 {int(frame_tag_bits)} bit tag"
+                    f"Each frame adds {int(frame_sync_bits)} sync bits and {int(frame_tag_bits)} tag bits."
                 )
             if replica_count is not None and int(replica_count) > 1:
                 human_readable.append(
-                    f"当前 payload 以 {int(replica_count)} 个完整副本顺序嵌入"
+                    f"The payload is embedded as {int(replica_count)} consecutive copies."
                 )
         if ecc_scheme is not None:
             if ecc_scheme == "repeat" and ecc_repetition is not None:
                 human_readable.append(
-                    f"当前 ECC 为 repetition code，重复次数为 {int(ecc_repetition)}"
+                    f"Error correction uses repetition with {int(ecc_repetition)} copies."
                 )
             elif ecc_scheme == "rs" and ecc_symbol_bits is not None and ecc_payload_symbols is not None and ecc_codeword_symbols is not None:
                 human_readable.append(
-                    f"当前 ECC 为 RS，符号宽度 {int(ecc_symbol_bits)} bit，payload/codeword symbol 数为 {int(ecc_payload_symbols)}/{int(ecc_codeword_symbols)}"
+                    f"Reed-Solomon coding uses {int(ecc_symbol_bits)}-bit symbols, with "
+                    f"{int(ecc_payload_symbols)} payload symbols and {int(ecc_codeword_symbols)} codeword symbols."
                 )
             else:
                 human_readable.append(
-                    f"当前 ECC 方案为 {str(ecc_scheme)}"
+                    f"The ECC scheme is {str(ecc_scheme)}."
                 )
         if ecc_requested_scheme is not None and ecc_requested_scheme != ecc_scheme:
             human_readable.append(
-                f"配置请求的 ECC 方案是 {str(ecc_requested_scheme)}，当前自动选择到 {str(ecc_scheme)}"
+                f"The requested ECC scheme is {str(ecc_requested_scheme)}. The resolved scheme is {str(ecc_scheme)}."
             )
         if getattr(cfg, "extract_select_mode", None) is not None:
             human_readable.append(
-                f"检测起点选择策略为 {str(getattr(cfg, 'extract_select_mode'))}"
+                f"Extraction start selection uses {str(getattr(cfg, 'extract_select_mode'))}."
             )
 
     return {
