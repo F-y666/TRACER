@@ -5,10 +5,6 @@ import hmac
 from dataclasses import dataclass
 
 
-def _bits_to_bitstring(bits: list[int] | tuple[int, ...]) -> str:
-    return "".join("1" if int(bit) else "0" for bit in bits)
-
-
 def _int_to_bits(value: int, width: int) -> str:
     if width <= 0:
         return ""

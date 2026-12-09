@@ -33,10 +33,6 @@ from evaluation.tools.shared_uwm_cache import (
 )
 from evaluation.tools.text_editor import (
     CopyPasteTextEditor,
-    PureCopyPasteTextEditor,
-    PureSynonymSubstitution,
-    PureWordAddition,
-    PureWordDeletion,
     SynonymSubstitution,
     TruncatePromptTextEditor,
     TruncatePromptTokenTextEditor,
@@ -164,11 +160,8 @@ def build_algorithm_load_kwargs(
         kwargs["net_secret_bit_length"] = int(net_secret_bit_length)
     if net_secret_seed is not None:
         kwargs["net_secret_seed"] = str(net_secret_seed)
-    if delta is not None:
-        if algorithm_name in {"SegmentWM", "MPAC", "XMark", "QuantileMark", "BalanceMark", "WaterMod"}:
-            kwargs["delta"] = float(delta)
-        elif algorithm_name == "ANS":
-            kwargs["fingerprint_delta"] = float(delta)
+    if delta is not None and algorithm_name in {"SegmentWM", "MPAC", "BalanceMark", "WaterMod"}:
+        kwargs["delta"] = float(delta)
     if algorithm_name == "tracer":
         if ac_k0 is not None:
             kwargs["K0"] = int(ac_k0)
@@ -184,13 +177,6 @@ def build_algorithm_load_kwargs(
             kwargs["extract_select_mode"] = "start0_only"
         elif task_name == "robustness":
             kwargs["extract_select_mode"] = "start0_then_best"
-    elif algorithm_name == "ANS":
-        # The pilot runner may override temperature without cloning or
-        # rewriting the checked-in ANS configs.  All other generation guards
-        # remain config-controlled and therefore matched across variants.
-        temperature_override = os.getenv("MARKLLM_ANS_TEMPERATURE")
-        if temperature_override is not None and str(temperature_override).strip():
-            kwargs["temperature"] = float(temperature_override)
     elif algorithm_name == "SegmentWM":
         rs_policy = os.getenv("MARKLLM_SEGMENTWM_RS_POLICY")
         if rs_policy is not None and str(rs_policy).strip():
@@ -299,11 +285,24 @@ def _normalize_editor_specs(editor_specs: str | Iterable[str] | None) -> list[st
     return normalized
 
 
-def _parse_ratio_token(raw: str, default: float) -> float:
-    if ":" not in raw:
-        return float(default)
-    _, ratio_text = raw.split(":", 1)
-    return float(ratio_text.strip())
+_WORD_EDITORS = {
+    "word_delete": (WordDeletion, 0.3),
+    "word_add": (WordAddition, 0.3),
+    "synonym_replace": (SynonymSubstitution, 0.5),
+    "copy_paste": (CopyPasteTextEditor, 0.3),
+}
+_ATTACK_ALIASES = {
+    "word_d": "word_delete",
+    "word_deletion": "word_delete",
+    "word_a": "word_add",
+    "word_s": "synonym_replace",
+    "synonym_substitution": "synonym_replace",
+}
+
+
+def _normalize_editor_name(name: str) -> str:
+    normalized = name.strip().lower().replace("-", "_").replace(" ", "_")
+    return _ATTACK_ALIASES.get(normalized, normalized)
 
 
 def build_text_editors(
@@ -332,98 +331,26 @@ def build_text_editors(
     else:
         raise ValueError(f"Unsupported prompt_truncate_mode: {prompt_truncate_mode}")
 
-    for raw_spec in _normalize_editor_specs(editor_specs):
-        spec = raw_spec.strip()
-        lower = spec.lower()
-        normalized = lower.replace("-", "_").replace(" ", "_")
-        if normalized in {"none", "null"}:
+    for spec in _normalize_editor_specs(editor_specs):
+        name, separator, ratio_text = spec.partition(":")
+        normalized = _normalize_editor_name(name)
+        if normalized in _WORD_EDITORS:
+            editor, default_ratio = _WORD_EDITORS[normalized]
+            ratio = float(ratio_text) if separator else default_ratio
+            editors.append(editor(ratio=ratio, seed=attack_seed))
+        elif not separator and normalized in {"none", "null"}:
             continue
-        if normalized in {"word_d", "word_delete"}:
-            editors.append(WordDeletion(ratio=0.3, seed=attack_seed))
-            continue
-        if normalized in {"word_a", "word_add"}:
-            editors.append(WordAddition(ratio=0.3, seed=attack_seed))
-            continue
-        if normalized in {"word_s", "synonym_replace"}:
-            editors.append(SynonymSubstitution(ratio=0.5, seed=attack_seed))
-            continue
-        if normalized == "copy_paste":
-            editors.append(CopyPasteTextEditor(ratio=0.3, seed=attack_seed))
-            continue
-        if normalized in {"word_d_pure", "word_delete_pure"}:
-            editors.append(PureWordDeletion(ratio=0.3, seed=attack_seed))
-            continue
-        if normalized in {"word_a_pure", "word_add_pure"}:
-            editors.append(PureWordAddition(ratio=0.3, seed=attack_seed))
-            continue
-        if normalized in {"word_s_pure", "synonym_replace_pure"}:
-            editors.append(PureSynonymSubstitution(ratio=0.5, seed=attack_seed))
-            continue
-        if normalized == "copy_paste_pure":
-            editors.append(PureCopyPasteTextEditor(ratio=0.3, seed=attack_seed))
-            continue
-        if normalized.startswith(
-            "word_delete_pure"
-        ) or normalized.startswith("word_deletion_pure"):
-            editors.append(
-                PureWordDeletion(
-                    ratio=_parse_ratio_token(spec, default=0.3),
-                    seed=attack_seed,
-                )
-            )
-            continue
-        if normalized.startswith("word_add_pure"):
-            editors.append(
-                PureWordAddition(
-                    ratio=_parse_ratio_token(spec, default=0.3),
-                    seed=attack_seed,
-                )
-            )
-            continue
-        if normalized.startswith(
-            "synonym_replace_pure"
-        ) or normalized.startswith("synonym_substitution_pure"):
-            editors.append(
-                PureSynonymSubstitution(
-                    ratio=_parse_ratio_token(spec, default=0.5),
-                    seed=attack_seed,
-                )
-            )
-            continue
-        if normalized.startswith("copy_paste_pure"):
-            editors.append(
-                PureCopyPasteTextEditor(
-                    ratio=_parse_ratio_token(spec, default=0.3),
-                    seed=attack_seed,
-                )
-            )
-            continue
-        if normalized.startswith("word_deletion") or normalized.startswith("word_delete"):
-            editors.append(WordDeletion(ratio=_parse_ratio_token(spec, default=0.3), seed=attack_seed))
-            continue
-        if normalized.startswith("word_add"):
-            editors.append(WordAddition(ratio=_parse_ratio_token(spec, default=0.3), seed=attack_seed))
-            continue
-        if normalized.startswith("synonym_substitution") or normalized.startswith("synonym_replace"):
-            editors.append(SynonymSubstitution(ratio=_parse_ratio_token(spec, default=0.5), seed=attack_seed))
-            continue
-        if normalized.startswith("copy_paste"):
-            editors.append(CopyPasteTextEditor(ratio=_parse_ratio_token(spec, default=0.3), seed=attack_seed))
-            continue
-        if normalized in {"truncate_prompt_word", "truncate_prompt"}:
+        elif not separator and normalized in {"truncate_prompt_word", "truncate_prompt"}:
             editors.append(TruncatePromptTextEditor())
-            continue
-        if normalized == "truncate_prompt_token":
+        elif not separator and normalized == "truncate_prompt_token":
             editors.append(TruncatePromptTokenTextEditor(tokenizer=tokenizer))
-            continue
-        raise ValueError(
-            f"Unsupported text editor spec: {spec}. "
-            "Supported examples: word_delete_pure:0.3, word_add_pure:0.3, "
-            "synonym_replace_pure:0.5, copy_paste_pure:0.3, "
-            "word_delete:0.3, word_add:0.3, synonym_replace:0.5, "
-            "copy_paste:0.3, "
-            "truncate_prompt_word, truncate_prompt_token."
-        )
+        else:
+            raise ValueError(
+                f"Unsupported text editor spec: {spec}. "
+                "Supported examples include word_delete:0.3, word_add:0.3, "
+                "synonym_replace:0.5, copy_paste:0.3, "
+                "truncate_prompt_word, and truncate_prompt_token."
+            )
     return editors
 
 
@@ -432,18 +359,6 @@ def apply_text_editors(text: str, prompt: str, editors: list[Any]) -> str:
     for editor in editors:
         edited = editor.edit(edited, prompt)
     return edited
-
-
-def apply_completion_text_editors(
-    text: str,
-    prompt: str,
-    editors: list[Any],
-) -> str:
-    """Apply attacks to the generated continuation while preserving prompt."""
-    if prompt and text.startswith(prompt):
-        continuation = text[len(prompt):]
-        return prompt + apply_text_editors(continuation, prompt, editors)
-    return apply_text_editors(text, prompt, editors)
 
 
 def get_embedded_bits_from_watermark(watermark) -> str:
@@ -498,165 +413,6 @@ def _extract_algorithm_effective_config(watermark, algorithm_name: str) -> dict[
     if cfg is None:
         return {}
 
-    if algorithm_name == "PacketMark":
-        effective = dict(cfg.config_dict)
-        effective.update(protocol_version="packetmark-mass4-v2",
-                         payload_length=cfg.payload_length,
-                         target_completion_tokens=cfg.target_completion_tokens,
-                         do_sample=cfg.do_sample, search_top_k=cfg.search_top_k,
-                         free_top_k=cfg.free_top_k, temperature=cfg.temperature)
-        return effective
-
-    if algorithm_name == "ANS":
-        return _compact_mapping(
-            {
-                "payload_length": getattr(cfg, "payload_length", None),
-                "block_bits": getattr(cfg, "block_bits", None),
-                "check_bits": getattr(cfg, "check_bits", None),
-                "outer_code_scheme": getattr(
-                    cfg, "outer_code_scheme", None
-                ),
-                "symbol_count": getattr(cfg, "symbol_count", None),
-                "frequencies": getattr(cfg, "frequencies", None),
-                "labels_per_token": getattr(cfg, "labels_per_token", None),
-                "decoder_mode": getattr(cfg, "decoder_mode", None),
-                "footer_tag_bits": getattr(cfg, "footer_tag_bits", None),
-                "terminal_hard_body": getattr(
-                    cfg, "terminal_hard_body", None
-                ),
-                "sparse_schedule_enabled": getattr(
-                    cfg, "sparse_schedule_enabled", None
-                ),
-                "target_completion_tokens": getattr(
-                    cfg, "target_completion_tokens", None
-                ),
-                "sparse_constrained_greedy": getattr(
-                    cfg, "sparse_constrained_greedy", None
-                ),
-                "sparse_schedule_nonce": getattr(
-                    cfg, "sparse_schedule_nonce", None
-                ),
-                "robust_framing_enabled": getattr(
-                    cfg, "robust_framing_enabled", None
-                ),
-                "robust_framing_version": getattr(
-                    cfg, "robust_framing_version", None
-                ),
-                "robust_outer_profile": getattr(
-                    cfg, "robust_outer_profile", None
-                ),
-                "robust_codeword_symbols": getattr(
-                    cfg, "robust_codeword_symbols", None
-                ),
-                "highrate_outer_codeword_symbols": getattr(
-                    cfg, "highrate_outer_codeword_symbols", None
-                ),
-                "highrate_carrier_symbol_count": getattr(
-                    cfg, "highrate_carrier_symbol_count", None
-                ),
-                "robust_frame_tag_bits": getattr(
-                    cfg, "robust_frame_tag_bits", None
-                ),
-                "robust_frame_max_edits": getattr(
-                    cfg, "robust_frame_max_edits", None
-                ),
-                "robust_frame_search_radius": getattr(
-                    cfg, "robust_frame_search_radius", None
-                ),
-                "robust_frame_nonce": getattr(
-                    cfg, "robust_frame_nonce", None
-                ),
-                "robust_joint_decode_enabled": getattr(
-                    cfg, "robust_joint_decode_enabled", None
-                ),
-                "robust_frame_candidate_limit": getattr(
-                    cfg, "robust_frame_candidate_limit", None
-                ),
-                "robust_joint_min_extra_support": getattr(
-                    cfg, "robust_joint_min_extra_support", None
-                ),
-                "robust_joint_max_hypotheses": getattr(
-                    cfg, "robust_joint_max_hypotheses", None
-                ),
-                "inline_trajectory_enabled": getattr(
-                    cfg, "inline_trajectory_enabled", None
-                ),
-                "inline_direct_enabled": getattr(
-                    cfg, "inline_direct_enabled", None
-                ),
-                "inline_carrier_mode": getattr(
-                    cfg, "inline_carrier_mode", None
-                ),
-                "inline_compact_footer": getattr(
-                    cfg, "inline_compact_footer", None
-                ),
-                "inline_footer_padding_tokens": getattr(
-                    cfg, "inline_footer_padding_tokens", None
-                ),
-                "inline_robust_evidence_enabled": getattr(
-                    cfg, "inline_robust_evidence_enabled", None
-                ),
-                "inline_robust_evidence_start": getattr(
-                    cfg, "inline_robust_evidence_start", None
-                ),
-                "highrate_record_mode": getattr(
-                    cfg, "highrate_record_mode", None
-                ),
-                "highrate_direct_record_budget": getattr(
-                    cfg, "highrate_direct_record_budget", None
-                ),
-                "free_top_k": getattr(cfg, "free_top_k", None),
-                "prompt_unicode_normalization": getattr(
-                    cfg, "prompt_unicode_normalization", None
-                ),
-                "quality_guard_enabled": getattr(
-                    cfg, "quality_guard_enabled", None
-                ),
-                "quality_guard_language": getattr(
-                    cfg, "quality_guard_language", None
-                ),
-                "quality_guard_max_top_k": getattr(
-                    cfg, "quality_guard_max_top_k", None
-                ),
-                "quality_guard_free_fallback_top_k": getattr(
-                    cfg,
-                    "quality_guard_free_fallback_top_k",
-                    None,
-                ),
-                "constrained_lookahead_enabled": getattr(
-                    cfg, "constrained_lookahead_enabled", None
-                ),
-                "constrained_lookahead_candidates": getattr(
-                    cfg, "constrained_lookahead_candidates", None
-                ),
-                "constrained_lookahead_weight": getattr(
-                    cfg, "constrained_lookahead_weight", None
-                ),
-                "max_trellis_paths": getattr(
-                    cfg, "max_trellis_paths", None
-                ),
-                "fingerprint_enabled": getattr(cfg, "fingerprint_enabled", None),
-                "fingerprint_green_fraction": getattr(
-                    cfg, "fingerprint_green_fraction", None
-                ),
-                "fingerprint_delta": getattr(cfg, "fingerprint_delta", None),
-                "fingerprint_threshold": getattr(
-                    cfg, "fingerprint_threshold", None
-                ),
-                "document_fingerprint_threshold": getattr(
-                    cfg, "document_fingerprint_threshold", None
-                ),
-                "fingerprint_margin": getattr(cfg, "fingerprint_margin", None),
-                "max_robust_edits": getattr(cfg, "max_robust_edits", None),
-                "boundary_search_radius": getattr(
-                    cfg, "boundary_search_radius", None
-                ),
-                "min_detected_fraction": getattr(
-                    cfg, "min_detected_fraction", None
-                ),
-            }
-        )
-
     if algorithm_name == "MPAC":
         return _compact_mapping(
             {
@@ -667,37 +423,6 @@ def _extract_algorithm_effective_config(watermark, algorithm_name: str) -> dict[
                 "gamma": getattr(cfg, "gamma", None),
                 "delta": getattr(cfg, "delta", None),
                 "z_threshold": getattr(cfg, "z_threshold", None),
-            }
-        )
-
-    if algorithm_name == "XMark":
-        return _compact_mapping(
-            {
-                "message_length": getattr(cfg, "message_length", None),
-                "num_blocks": getattr(cfg, "num_blocks", None),
-                "delta": getattr(cfg, "delta", None),
-                "hash_key": getattr(cfg, "hash_key", None),
-                "hash_key_2": getattr(cfg, "hash_key_2", None),
-            }
-        )
-    if algorithm_name == "CertMark":
-        return _compact_mapping({
-            key: getattr(cfg, key, None)
-            for key in (
-                "message_length", "key", "h", "chunk_bits", "temperature",
-                "top_p", "top_k", "no_repeat_ngram_size", "message_alpha",
-                "decoder", "prompt_max_length", "max_new_tokens",
-            )
-        })
-    if algorithm_name == "QuantileMark":
-        return _compact_mapping(
-            {
-                "message_length": getattr(cfg, "message_length", None),
-                "chunk_capacity": getattr(cfg, "chunk_capacity", None),
-                "seeding_scheme": getattr(cfg, "seeding_scheme", None),
-                "top_k": getattr(cfg, "top_k", None),
-                "mapping_scheme": getattr(cfg, "mapping_scheme", None),
-                "skip_ratio": getattr(cfg, "skip_ratio", None),
             }
         )
 
@@ -792,20 +517,6 @@ def _extract_algorithm_effective_config(watermark, algorithm_name: str) -> dict[
                 "ecc_parity_symbols": getattr(cfg, "ecc_parity_symbols", None),
                 "ecc_payload_symbols": getattr(cfg, "ecc_payload_symbols", None),
                 "ecc_codeword_symbols": getattr(cfg, "ecc_codeword_symbols", None),
-                "slot_count": getattr(cfg, "slot_count_effective", None),
-                "slot_bit_length": getattr(cfg, "slot_bit_length_effective", None),
-                "slot_tag_bits": getattr(cfg, "slot_tag_bits_effective", None),
-                "segment_count": getattr(cfg, "segment_count_effective", None),
-                "segment_bit_length": getattr(cfg, "segment_bit_length_effective", None),
-                "segment_pilot_bits": getattr(cfg, "segment_pilot_bits_effective", None),
-                "segment_check_bits": getattr(cfg, "segment_check_bits_effective", None),
-                "segment_search_radius": getattr(cfg, "segment_search_radius", None),
-                "segment_candidate_topk": getattr(cfg, "segment_candidate_topk", None),
-                "segment_min_decode_symbols": getattr(cfg, "segment_min_decode_symbols", None),
-                "segment_min_exact_segments": getattr(cfg, "segment_min_exact_segments", None),
-                "segment_token_budget_slack": getattr(cfg, "segment_token_budget_slack", None),
-                "segment_search_follow_cursor": getattr(cfg, "segment_search_follow_cursor", None),
-                "segment_dp_exact_bonus": getattr(cfg, "segment_dp_exact_bonus", None),
                 "block_count": getattr(cfg, "block_count_effective", None),
                 "block_anchor_length": getattr(cfg, "block_anchor_length_effective", None),
                 "block_payload_bit_length": getattr(cfg, "block_payload_bit_length_effective", None),
@@ -842,100 +553,7 @@ def _extract_algorithm_representation_summary(watermark, algorithm_name: str) ->
     internal_representation: dict[str, Any] = {}
     human_readable: list[str] = []
 
-    if algorithm_name == "ANS":
-        payload_bits = getattr(cfg, "payload_bits", None)
-        payload_length = getattr(cfg, "payload_length", None)
-        if payload_length is None and payload_bits is not None:
-            payload_length = len(str(payload_bits))
-        inline_trajectory = bool(
-            getattr(cfg, "inline_trajectory_enabled", False)
-        )
-        inline_direct = bool(getattr(cfg, "inline_direct_enabled", False))
-        if inline_trajectory:
-            inline_mode = "ans_inline"
-        elif inline_direct:
-            inline_mode = "direct_inline"
-        elif (
-            getattr(cfg, "robust_framing_enabled", False)
-            and getattr(cfg, "robust_framing_version", "") == "highrate_v2"
-        ):
-            inline_mode = "packetized_highrate_v2"
-        else:
-            inline_mode = "packetized"
-        if inline_trajectory or inline_direct:
-            footer_mode = (
-                "compact_inline"
-                if getattr(cfg, "inline_compact_footer", True)
-                else "terminal_state"
-            )
-        else:
-            footer_mode = "terminal_state" if getattr(
-                cfg, "decoder_mode", ""
-            ) == "terminal_trellis" else "packetized_record"
-        internal_representation = _compact_mapping(
-            {
-                "payload_bits_length": payload_length,
-                "inline_mode": inline_mode,
-                "inline_trajectory_enabled": inline_trajectory,
-                "inline_direct_enabled": inline_direct,
-                "carrier_mode": getattr(cfg, "inline_carrier_mode", None),
-                "frequencies": getattr(cfg, "frequencies", None),
-                "check_bits": getattr(cfg, "check_bits", None),
-                "footer_mode": footer_mode,
-                "footer_tag_bits": getattr(cfg, "footer_tag_bits", None),
-                "inline_footer_padding_tokens": getattr(
-                    cfg, "inline_footer_padding_tokens", None
-                ),
-                "inline_robust_evidence_enabled": getattr(
-                    cfg, "inline_robust_evidence_enabled", None
-                ),
-                "inline_robust_evidence_start": getattr(
-                    cfg, "inline_robust_evidence_start", None
-                ),
-                "decoder_mode": getattr(cfg, "decoder_mode", None),
-                "labels_per_token": getattr(cfg, "labels_per_token", None),
-                "inline_position_independent": getattr(
-                    cfg, "inline_position_independent", None
-                ),
-                "terminal_hard_body": getattr(
-                    cfg, "terminal_hard_body", None
-                ),
-                "target_completion_tokens": getattr(
-                    cfg, "target_completion_tokens", None
-                ),
-                "robust_framing_enabled": getattr(
-                    cfg, "robust_framing_enabled", None
-                ),
-                "robust_framing_version": getattr(
-                    cfg, "robust_framing_version", None
-                ),
-                "highrate_record_mode": getattr(
-                    cfg, "highrate_record_mode", None
-                ),
-            }
-        )
-        if payload_length is not None:
-            human_readable.append(
-                f"{int(payload_length)} bit payload 经 ANS/Direct 内部表示为 {inline_mode}"
-            )
-        if inline_trajectory:
-            human_readable.append(
-                "ANS trajectory 作为正文符号序列在线驱动 carrier，并在 footer 验证终态/完整 payload"
-            )
-        elif inline_direct:
-            human_readable.append(
-                "Direct inline 以无状态固定宽度 symbol 作为公平表示基线"
-            )
-        else:
-            human_readable.append(
-                f"packetized ANS 使用 {footer_mode} framing 与 {getattr(cfg, 'highrate_record_mode', 'record')} record"
-            )
-        if inline_trajectory or inline_direct or getattr(cfg, "carrier_mode", None) is not None:
-            human_readable.append(
-                f"carrier mode={getattr(cfg, 'inline_carrier_mode', getattr(cfg, 'carrier_mode', None))}"
-            )
-
-    elif algorithm_name == "MPAC":
+    if algorithm_name == "MPAC":
         message_length = getattr(cfg, "message_length", None)
         base = getattr(cfg, "base", None)
         converted_message_length = getattr(cfg, "converted_message_length", None)
@@ -955,62 +573,6 @@ def _extract_algorithm_representation_summary(watermark, algorithm_name: str) ->
                 f"随后按 {int(base)} 进制重编码为 {int(converted_message_length)} 个内部符号"
             )
 
-    elif algorithm_name == "XMark":
-        message_length = getattr(cfg, "message_length", None)
-        num_blocks = getattr(cfg, "num_blocks", None)
-        internal_representation = _compact_mapping(
-            {
-                "message_length": message_length,
-                "block_bits": 2,
-                "num_blocks": num_blocks,
-                "num_shards": 4,
-                "permutation_count": 2,
-            }
-        )
-        if message_length is not None and num_blocks is not None:
-            human_readable.append(
-                f"按每段 2 bit 切分为 {int(num_blocks)} 个 XMark 消息 block"
-            )
-            human_readable.append(
-                "每步对两个 leave-one-shard-out green list 求交集，并以 cTMM 最小计数解码"
-            )
-    elif algorithm_name == "CertMark":
-        message_length = int(getattr(cfg, "message_length"))
-        chunk_max = int(getattr(cfg, "chunk_bits"))
-        width = next(k for k in range(min(message_length, chunk_max), 0, -1)
-                     if message_length % k == 0)
-        internal_representation = {
-            "message_length": message_length, "chunk_width": width,
-            "chunk_count": message_length // width,
-            "candidates_per_chunk": 2 ** width,
-            "decoder": "model-agnostic",
-            "message_alpha": getattr(cfg, "message_alpha", None),
-        }
-        human_readable.append(
-            f"Split {message_length} payload bits into {message_length // width} "
-            f"chunks of {width} bits; text-only PRF replay with Gamma certificates."
-        )
-    elif algorithm_name == "QuantileMark":
-        message_length = getattr(cfg, "message_length", None)
-        chunk_capacity = getattr(cfg, "chunk_capacity", None)
-        internal_representation = _compact_mapping(
-            {
-                "message_length": message_length,
-                "chunk_capacity": chunk_capacity,
-                "num_quantile_buckets": (
-                    None if chunk_capacity is None else 2 ** int(chunk_capacity)
-                ),
-                "seeding_scheme": getattr(cfg, "seeding_scheme", None),
-                "mapping_scheme": getattr(cfg, "mapping_scheme", None),
-            }
-        )
-        if message_length is not None and chunk_capacity is not None:
-            human_readable.append(
-                f"将 {int(message_length)} bit 消息转换为 {int(chunk_capacity)} bit 分位符号"
-            )
-            human_readable.append(
-                "每步保留目标分位区间的概率质量，并以白盒后验对数赔率聚合解码"
-            )
     elif algorithm_name == "WaterMod":
         b = getattr(cfg, "b", None)
         k = getattr(cfg, "k", None)
@@ -1097,14 +659,6 @@ def _extract_algorithm_representation_summary(watermark, algorithm_name: str) ->
         ecc_parity_symbols = getattr(cfg, "ecc_parity_symbols", None)
         ecc_payload_symbols = getattr(cfg, "ecc_payload_symbols", None)
         ecc_codeword_symbols = getattr(cfg, "ecc_codeword_symbols", None)
-        slot_count = getattr(cfg, "slot_count_effective", None)
-        slot_bit_length = getattr(cfg, "slot_bit_length_effective", None)
-        slot_tag_bits = getattr(cfg, "slot_tag_bits_effective", getattr(cfg, "slot_tag_bits", None))
-        segment_count = getattr(cfg, "segment_count_effective", None)
-        segment_bit_length = getattr(cfg, "segment_bit_length_effective", None)
-        segment_pilot_bits = getattr(cfg, "segment_pilot_bits_effective", getattr(cfg, "segment_pilot_bits", None))
-        segment_check_bits = getattr(cfg, "segment_check_bits_effective", getattr(cfg, "segment_check_bits", None))
-        segment_replicas = getattr(cfg, "segment_replicas_effective", getattr(cfg, "segment_replicas", None))
         block_count = getattr(cfg, "block_count_effective", None)
         block_anchor_length = getattr(cfg, "block_anchor_length_effective", None)
         block_payload_bit_length = getattr(cfg, "block_payload_bit_length_effective", None)
@@ -1127,14 +681,6 @@ def _extract_algorithm_representation_summary(watermark, algorithm_name: str) ->
                 "ecc_parity_symbols": ecc_parity_symbols,
                 "ecc_payload_symbols": ecc_payload_symbols,
                 "ecc_codeword_symbols": ecc_codeword_symbols,
-                "slot_count": slot_count,
-                "slot_bit_length": slot_bit_length,
-                "slot_tag_bits": slot_tag_bits,
-                "segment_count": segment_count,
-                "segment_bit_length": segment_bit_length,
-                "segment_pilot_bits": segment_pilot_bits,
-                "segment_check_bits": segment_check_bits,
-                "segment_replicas": segment_replicas,
                 "block_count": block_count,
                 "block_anchor_length": block_anchor_length,
                 "block_payload_bit_length": block_payload_bit_length,
@@ -1245,11 +791,7 @@ def compute_bit_accuracy(
     expected_bits: str,
     extracted_bits: str,
 ) -> float:
-    # In verification/replay evaluation the detector may be initialized with
-    # a placeholder payload (PacketMark's detector is intentionally blind to
-    # each sample's random payload).  When both strings are available, the
-    # ground-truth comparison must therefore take precedence over a detector
-    # self-reported rate computed against that placeholder.
+    # Use the recorded payload as ground truth when both bitstrings are available.
     if expected_bits and extracted_bits:
         matched = sum(
             1
@@ -1303,7 +845,6 @@ def _extract_detect_debug_fields(
     for key in (
         "extract_status",
         "failure_reason",
-        "detected_mode",
         "detection_mode",
         "score",
         "threshold",
@@ -1312,9 +853,6 @@ def _extract_detect_debug_fields(
         "z_score",
         "p_value",
         "decision_z_score",
-        "document_fingerprint_score",
-        "mean_block_fingerprint_score",
-        "document_threshold",
         "decision_p_value",
         "blind_z_score",
         "blind_p_value",
@@ -1331,21 +869,8 @@ def _extract_detect_debug_fields(
         "blind_margin_min",
         "blind_top1_count_mean",
         "blind_top1_count_min",
-        "raw_decoded_bits",
-        "accepted_bits",
-        "message_certificate",
-        "message_alpha",
-        "chunk_alpha",
-        "decode_seconds",
         "attempted_bits",
-        "raw_recovered_bits",
         "verified_extracted_bits",
-        "segment_exact_count",
-        "segment_soft_count",
-        "segment_selected_exact_count",
-        "segment_selected_soft_count",
-        "segment_accepted_count",
-        "segment_empty_candidate_count",
         "symbol_observed_count",
         "symbol_conflict_count",
         "logical_exact_count",
@@ -1356,52 +881,7 @@ def _extract_detect_debug_fields(
         "exact_symbol_count",
         "erasure_symbol_count",
         "outer_decode_success",
-        "outer_decode_status",
-        "accepted_blocks",
-        "total_blocks",
-        "observed_codeword_blocks",
-        "accepted_frames",
-        "ambiguous_frames",
-        "total_frames",
-        "frame_symbols",
-        "tested_frame_windows",
-        "joint_decode_used",
-        "joint_hypotheses",
-        "joint_support",
-        "candidate_frames",
-        "inline_detection_status",
-        "inline_footer_valid",
-        "inline_footer_candidates",
-        "inline_footer_hypotheses",
-        "inline_footer_search_truncated",
-        "inline_body_tokens",
-        "inline_footer_tokens",
-        "inline_tail_tokens",
-        "inline_edit_distance",
-        "inline_trellis_tested_paths",
-        "inline_trellis_truncated",
-        "inline_robust_evidence_used",
-        "rescue_attempted",
-        "rescue_used",
-        "rescue_partial_candidates",
-        "rescue_validator_rejections",
-        "rescue_hypotheses",
-        "rescue_support",
-        "rescue_fallback_reason",
-        "rescue_runtime_ms",
-        "rescue_seed_hypotheses",
-        "detected_block_fraction",
-        "detection_status",
         "candidate_count",
-        "tested_candidates",
-        "decoder_truncated",
-        "footer_valid",
-        "footer_tag_matches",
-        "footer_tag_bits",
-        "footer_tokens",
-        "terminal_state",
-        "detected_payload_length",
-        "payload_required_for_detection",
         "num_tokens",
         "prompt_stripped",
         "payload_exact_match",
@@ -1412,27 +892,10 @@ def _extract_detect_debug_fields(
         if key in detect_result:
             out[f"{prefix}_{key}"] = detect_result.get(key)
 
-    # Small certificate vectors are needed even in compact records for offline
-    # whole-identifier threshold sweeps. They contain no target identifier.
-    for key in ("chunk_certificates", "chunk_token_counts"):
-        if key in detect_result:
-            out[f"{prefix}_{key}_json"] = _json_dumps(detect_result[key])
-    if include_detailed and "segment_empty_candidate_indices" in detect_result:
-        out[f"{prefix}_segment_empty_candidate_indices_json"] = _json_dumps(
-            detect_result.get("segment_empty_candidate_indices")
-        )
     if include_detailed and "debug_summary" in detect_result:
         out[f"{prefix}_debug_summary_json"] = _json_dumps(detect_result.get("debug_summary"))
     if include_detailed and "window_results" in detect_result:
         out[f"{prefix}_window_results_json"] = _json_dumps(detect_result.get("window_results"))
-    if include_detailed and "generation_segment_trace" in detect_result:
-        out[f"{prefix}_generation_segment_trace_json"] = _json_dumps(
-            detect_result.get("generation_segment_trace")
-        )
-    if include_detailed and "generation_debug_summary" in detect_result:
-        out[f"{prefix}_generation_debug_summary_json"] = _json_dumps(
-            detect_result.get("generation_debug_summary")
-        )
     if include_detailed and "anchor_scan_results" in detect_result:
         out[f"{prefix}_anchor_scan_results_json"] = _json_dumps(detect_result.get("anchor_scan_results"))
     if include_detailed and "selected_anchor_path" in detect_result:
@@ -1460,286 +923,6 @@ def _extract_detect_debug_fields(
     if include_detailed and "generation_block_trace" in detect_result:
         out[f"{prefix}_generation_block_trace_json"] = _json_dumps(detect_result.get("generation_block_trace"))
     return out
-
-
-def _profile_kl_ce_bits(source_profile: Any, masses: Any) -> tuple[float | None, float | None]:
-    """Compute ``D_KL(source || channel)`` and cross entropy in bits.
-
-    This deliberately consumes the common full-vocabulary, bin-aggregated
-    mass vector.  It never uses the legacy selected-symbol/eligible-pool
-    fields, whose distribution is conditioned on the selected symbol.
-    """
-    if not isinstance(source_profile, (list, tuple)) or not isinstance(masses, (list, tuple)):
-        return None, None
-    if len(source_profile) != len(masses) or not masses:
-        return None, None
-    q_total = sum(max(float(value), 0.0) for value in masses)
-    p_total = sum(max(float(value), 0.0) for value in source_profile)
-    if q_total <= 0 or p_total <= 0:
-        return None, None
-    q = [max(float(value), 0.0) / q_total for value in masses]
-    p = [max(float(value), 0.0) / p_total for value in source_profile]
-    ce = -sum(p_i * math.log2(max(q_i, 1e-12)) for p_i, q_i in zip(p, q))
-    kl = sum(
-        p_i * math.log2(max(p_i, 1e-12) / max(q_i, 1e-12))
-        for p_i, q_i in zip(p, q) if p_i > 0
-    )
-    return float(kl), float(ce)
-
-
-def _trace_profiles(mass_trace: list[dict], inline_mode: str) -> tuple[Any, Any]:
-    """Return (carrier profile, source law), including v3 compatibility."""
-    first = next((item for item in mass_trace if isinstance(item, dict)), None)
-    if not first:
-        return None, None
-    carrier = first.get("carrier_profile") or first.get("target_profile")
-    source = first.get("symbol_source_profile")
-    if source is None and inline_mode == "direct_inline":
-        source = [1.0 / 8.0] * 8
-    if source is None:
-        source = carrier
-    return carrier, source
-
-
-def _recompute_trace_profile_metrics(mass_trace: list[dict], inline_mode: str) -> dict[str, Any]:
-    carrier, source = _trace_profiles(mass_trace, inline_mode)
-    temp_kl, temp_ce, raw_kl, raw_ce = [], [], [], []
-    for item in mass_trace:
-        if not isinstance(item, dict):
-            continue
-        raw = item.get("carrier_mass_vector")
-        temp = item.get("temperature_carrier_mass_vector") or raw
-        kl, ce = _profile_kl_ce_bits(source, temp)
-        rkl, rce = _profile_kl_ce_bits(source, raw)
-        if kl is not None:
-            temp_kl.append(kl)
-            temp_ce.append(ce)
-        if rkl is not None:
-            raw_kl.append(rkl)
-            raw_ce.append(rce)
-    return {
-        "carrier_profile": carrier,
-        "symbol_source_profile": source,
-        "step_kl": temp_kl,
-        "step_ce": temp_ce,
-        "raw_step_kl": raw_kl,
-        "raw_step_ce": raw_ce,
-    }
-
-
-def _empirical_symbol_to_profile_kl(symbols: Any, carrier_profile: Any) -> float | None:
-    if not isinstance(symbols, list) or not isinstance(carrier_profile, (list, tuple)):
-        return None
-    if len(carrier_profile) != 8 or not symbols:
-        return None
-    counts = [0] * 8
-    for symbol in symbols:
-        try:
-            symbol = int(symbol)
-        except (TypeError, ValueError):
-            continue
-        if 0 <= symbol < 8:
-            counts[symbol] += 1
-    total = sum(counts)
-    if not total:
-        return None
-    profile_total = sum(max(float(value), 0.0) for value in carrier_profile)
-    if profile_total <= 0:
-        return None
-    empirical = [count / total for count in counts]
-    target = [max(float(value), 0.0) / profile_total for value in carrier_profile]
-    return float(sum(
-        p * math.log2(max(p, 1e-12) / max(q, 1e-12))
-        for p, q in zip(empirical, target) if p > 0
-    ))
-
-
-def _extract_ans_generation_telemetry(trace: Any) -> dict[str, Any]:
-    """Persist compact ANS generation counters for pilot comparisons.
-
-    ANS already exposes a structured ``_last_generated_block_trace``.  Keep
-    the original JSON trace for debugging, but also flatten the counters that
-    are needed to compare packetized and inline runs without reparsing JSON.
-    Missing inline-only counters intentionally become zero for packetized runs.
-    """
-    if isinstance(trace, list):
-        trace = trace[0] if trace else {}
-    if not isinstance(trace, dict):
-        trace = {}
-    body = trace.get("inline_body_tokens", trace.get("inline_body_constraints", 0)) or 0
-    footer = trace.get("inline_footer_tokens", trace.get("inline_footer_constraints", 0)) or 0
-    tail = trace.get("inline_tail_tokens", 0) or 0
-    escape = trace.get("inline_escape_tokens", 0) or 0
-    constrained = trace.get("inline_actual_constrained_tokens")
-    if constrained is None:
-        constrained = (
-            (trace.get("inline_body_constraints", 0) or 0)
-            + (trace.get("inline_footer_constraints", 0) or 0)
-        )
-        if not constrained:
-            constrained = trace.get("constrained_tokens", 0) or 0
-    mass_trace = trace.get("inline_body_carrier_mass_trace", [])
-    if not isinstance(mass_trace, list):
-        mass_trace = []
-    footer_mass_trace = trace.get("inline_footer_carrier_mass_trace", [])
-    if not isinstance(footer_mass_trace, list):
-        footer_mass_trace = []
-    masses = [
-        float(item.get("selected_raw_mass", item.get("carrier_bin_mass")))
-        for item in mass_trace
-        if isinstance(item, dict)
-        and item.get("selected_raw_mass", item.get("carrier_bin_mass")) is not None
-    ]
-    neglog2 = [
-        float(
-            item.get(
-                "neglog2_carrier_bin_mass",
-                item.get("step_neglog2_selected_mass"),
-            )
-        )
-        for item in mass_trace
-        if isinstance(item, dict)
-        and item.get(
-            "neglog2_carrier_bin_mass",
-            item.get("step_neglog2_selected_mass"),
-        ) is not None
-    ]
-    candidate_neglog2 = [
-        float(item.get("step_neglog2_selected_mass"))
-        for item in mass_trace
-        if isinstance(item, dict)
-        and item.get("step_neglog2_selected_mass") is not None
-    ]
-    inline_mode = str(trace.get("inline_mode") or "packetized")
-    corrected = _recompute_trace_profile_metrics(mass_trace, inline_mode)
-    body_kl = corrected["step_kl"]
-    body_raw_kl = corrected["raw_step_kl"]
-    body_raw_cross_entropy = corrected["raw_step_ce"]
-    body_cross_entropy = corrected["step_ce"]
-    footer_neglog2 = [
-        float(item.get("neglog2_selected_raw_mass"))
-        for item in footer_mass_trace
-        if isinstance(item, dict)
-        and item.get("neglog2_selected_raw_mass") is not None
-    ]
-    carrier_profile = corrected["carrier_profile"]
-    symbol_source_profile = corrected["symbol_source_profile"]
-    symbols = trace.get("inline_body_symbols", [])
-    empirical_symbol_kl = None
-    if isinstance(symbols, list):
-        empirical_symbol_kl = _empirical_symbol_to_profile_kl(symbols, carrier_profile)
-    payload_length = max(len(str(trace.get("payload", ""))), 1)
-    return {
-        "wm_generation_body_tokens": int(body),
-        "wm_generation_footer_tokens": int(footer),
-        "wm_generation_tail_tokens": int(tail),
-        "wm_generation_escape_tokens": int(escape),
-        "wm_generation_actual_constrained_tokens": int(constrained),
-        "wm_generation_roundtrip_rejections": int(
-            trace.get("roundtrip_rejections", 0) or 0
-        ),
-        "wm_generation_inline_mode": inline_mode,
-        "wm_generation_inline_fallback_count": int(
-            trace.get("inline_fallback_count", 0) or 0
-        ),
-        "wm_generation_carrier_bin_mass_mean": (
-            sum(masses) / len(masses) if masses else 0.0
-        ),
-        "wm_generation_carrier_bin_mass_min": min(masses) if masses else 0.0,
-        "wm_generation_carrier_bin_mass_p05": (
-            sorted(masses)[int(0.05 * (len(masses) - 1))] if masses else 0.0
-        ),
-        "wm_generation_carrier_neglog2_sum": sum(neglog2),
-        "wm_generation_carrier_neglog2_per_payload_bit": (
-            sum(neglog2) / payload_length if neglog2 else 0.0
-        ),
-        # New quality-value instrumentation.  ``None`` means the source
-        # record predates this schema (or has no inline body), and must not be
-        # interpreted as a measured zero.
-        "wm_generation_body_step_kl_bits_mean": (
-            sum(body_kl) / len(body_kl) if body_kl else None
-        ),
-        "wm_generation_body_source_to_channel_step_kl_bits_mean": (
-            sum(body_kl) / len(body_kl) if body_kl else None
-        ),
-        "wm_generation_body_source_to_channel_step_kl_bits_sum": (
-            sum(body_kl) if body_kl else None
-        ),
-        "wm_generation_body_source_to_channel_raw_step_kl_bits_mean": (
-            sum(body_raw_kl) / len(body_raw_kl) if body_raw_kl else None
-        ),
-        "wm_generation_body_source_to_channel_raw_step_kl_bits_sum": (
-            sum(body_raw_kl) if body_raw_kl else None
-        ),
-        "wm_generation_body_step_kl_bits_sum": (
-            sum(body_kl) if body_kl else None
-        ),
-        "wm_generation_body_raw_step_kl_bits_mean": (
-            sum(body_raw_kl) / len(body_raw_kl) if body_raw_kl else None
-        ),
-        "wm_generation_body_raw_step_kl_bits_sum": (
-            sum(body_raw_kl) if body_raw_kl else None
-        ),
-        "wm_generation_body_step_cross_entropy_bits_mean": (
-            sum(body_cross_entropy) / len(body_cross_entropy)
-            if body_cross_entropy else None
-        ),
-        "wm_generation_body_step_cross_entropy_bits_sum": (
-            sum(body_cross_entropy) if body_cross_entropy else None
-        ),
-        "wm_generation_body_source_to_channel_step_cross_entropy_bits_mean": (
-            sum(body_cross_entropy) / len(body_cross_entropy) if body_cross_entropy else None
-        ),
-        "wm_generation_body_source_to_channel_step_cross_entropy_bits_sum": (
-            sum(body_cross_entropy) if body_cross_entropy else None
-        ),
-        "wm_generation_body_source_to_channel_raw_step_cross_entropy_bits_mean": (
-            sum(body_raw_cross_entropy) / len(body_raw_cross_entropy) if body_raw_cross_entropy else None
-        ),
-        "wm_generation_body_source_to_channel_raw_step_cross_entropy_bits_sum": (
-            sum(body_raw_cross_entropy) if body_raw_cross_entropy else None
-        ),
-        "wm_generation_body_raw_step_cross_entropy_bits_mean": (
-            sum(body_raw_cross_entropy) / len(body_raw_cross_entropy)
-            if body_raw_cross_entropy else None
-        ),
-        "wm_generation_body_raw_step_cross_entropy_bits_sum": (
-            sum(body_raw_cross_entropy) if body_raw_cross_entropy else None
-        ),
-        "wm_generation_body_neglog2_selected_mass_sum": (
-            sum(neglog2) if neglog2 else None
-        ),
-        "wm_generation_body_neglog2_selected_candidate_mass_sum": (
-            sum(candidate_neglog2) if candidate_neglog2 else None
-        ),
-        "wm_generation_footer_neglog2_selected_mass_sum": (
-            sum(footer_neglog2) if footer_neglog2 else None
-        ),
-        "wm_generation_body_mass_trace_steps": len(mass_trace) or None,
-        "wm_generation_footer_mass_trace_steps": len(footer_mass_trace) or None,
-        "wm_generation_empirical_symbol_kl_bits": empirical_symbol_kl,
-        "wm_generation_empirical_symbol_to_carrier_profile_kl_bits": empirical_symbol_kl,
-        "wm_generation_body_mass_trace_json": json.dumps(
-            mass_trace, ensure_ascii=False, separators=(",", ":")
-        ) if mass_trace else None,
-        "wm_generation_footer_mass_trace_json": json.dumps(
-            footer_mass_trace, ensure_ascii=False, separators=(",", ":")
-        ) if footer_mass_trace else None,
-        "wm_generation_target_profile_json": json.dumps(
-            carrier_profile, ensure_ascii=False, separators=(",", ":")
-        ) if carrier_profile else None,
-        "wm_generation_carrier_profile_json": json.dumps(
-            carrier_profile, ensure_ascii=False, separators=(",", ":")
-        ) if carrier_profile else None,
-        "wm_generation_symbol_source_profile_json": json.dumps(
-            symbol_source_profile, ensure_ascii=False, separators=(",", ":")
-        ) if symbol_source_profile else None,
-        "wm_generation_total_neglog2_selected_mass_sum": (
-            (sum(neglog2) + sum(footer_neglog2))
-            if neglog2 and footer_neglog2
-            else None
-        ),
-    }
 
 
 def _extract_block_decode_record_fields(
@@ -2369,26 +1552,6 @@ def _prepare_sample_secret_runtime(
             detect_kwargs={"message": normalized_bits},
         )
 
-    if algorithm_name == "XMark":
-        return SampleSecretRuntime(
-            bits=normalized_bits,
-            generation_kwargs={"message": normalized_bits},
-            detect_kwargs={"message": normalized_bits},
-        )
-    if algorithm_name == "CertMark":
-        # The identifier enters generation only; extraction is blind.
-        return SampleSecretRuntime(
-            bits=normalized_bits,
-            generation_kwargs={"payload": normalized_bits},
-            detect_kwargs={},
-        )
-    if algorithm_name == "QuantileMark":
-        return SampleSecretRuntime(
-            bits=normalized_bits,
-            generation_kwargs={"message": normalized_bits},
-            detect_kwargs={"message": normalized_bits},
-        )
-
     if algorithm_name == "BalanceMark":
         message_code_len = int(getattr(watermark.config, "message_code_len"))
         message_ids = chunk_bitstring_to_ints(
@@ -2415,25 +1578,6 @@ def _prepare_sample_secret_runtime(
             bits=normalized_bits,
             generation_kwargs={},
             detect_kwargs={"expected_payload": normalized_bits},
-        )
-
-    if algorithm_name == "ANS":
-        watermark.set_payload(normalized_bits)
-        return SampleSecretRuntime(
-            bits=normalized_bits,
-            generation_kwargs={},
-            # Terminal-state detection and extraction are blind: the payload is
-            # retained only by the evaluator as ground truth for metrics.
-            detect_kwargs={"use_cached_ids": False},
-        )
-
-    if algorithm_name == "PacketMark":
-        # PacketMark authenticates and extracts the payload blindly.  The
-        # evaluator retains the generated bitstring as ground truth only.
-        return SampleSecretRuntime(
-            bits=normalized_bits,
-            generation_kwargs={"payload": normalized_bits},
-            detect_kwargs={},
         )
 
     raise ValueError(f"Unsupported sample-secret adapter for algorithm: {algorithm_name}")
@@ -2483,11 +1627,6 @@ def run_multibit_experiment(
     detection_mode = str(detection_mode).strip().lower()
     if detection_mode not in {"verification", "blind"}:
         raise ValueError("detection_mode must be either 'verification' or 'blind'.")
-    if algorithm_name in {"XMark", "QuantileMark"} and detection_mode == "blind":
-        raise NotImplementedError(
-            f"Official {algorithm_name} provides message recovery but no blind-detection threshold; "
-            "run it with detection_mode='verification'."
-        )
     is_detectability_task = task_name == "detectability"
     is_robustness_task = task_name == "robustness"
     is_standard_eval_task = is_detectability_task or is_robustness_task
@@ -2523,48 +1662,18 @@ def run_multibit_experiment(
     if tokenizer.pad_token_id is None and tokenizer.eos_token_id is not None:
         tokenizer.pad_token = tokenizer.eos_token
 
-    # ANS strips the prompt inside its detector and attacks only the generated
-    # continuation. Applying a prompt-truncation editor to that continuation
-    # would delete it a second time (notably on CNN/DailyMail).
-    effective_prompt_truncate_mode = (
-        "none"
-        if algorithm_name in {"ANS", "PacketMark", "QuantileMark", "CertMark"}
-        else ("word" if algorithm_name == "XMark" else prompt_truncate_mode)
-    )
-    ans_config_name = os.path.basename(
-        os.getenv("MARKLLM_ANS_CONFIG", "")
-    )
-    evaluation_pipeline_version = (
-        (
-            "ans-highrate-paired-gf256-v1"
-            if ans_config_name.startswith("ANS_highrate_")
-            else (
-                "ans-terminal-framed-rs-joint-v2"
-                if (
-                algorithm_name == "ANS"
-                    and ans_config_name == "ANS_robust16.json"
-                )
-                else "ans-sparse-300-v1"
-            )
-        )
-        if algorithm_name == "ANS"
-        else (
-            "packetmark-mass4-v2"
-            if algorithm_name == "PacketMark"
-            else "unified-v1"
-        )
-    )
+    evaluation_pipeline_version = "unified-v1"
     wm_editors = build_text_editors(
         dataset_name=dataset_name,
         tokenizer=tokenizer,
-        prompt_truncate_mode=effective_prompt_truncate_mode,
+        prompt_truncate_mode=prompt_truncate_mode,
         editor_specs=wm_text_editors,
         attack_seed=attack_seed,
     )
     uwm_editors = build_text_editors(
         dataset_name=dataset_name,
         tokenizer=tokenizer,
-        prompt_truncate_mode=effective_prompt_truncate_mode,
+        prompt_truncate_mode=prompt_truncate_mode,
         editor_specs=uwm_text_editors,
         attack_seed=attack_seed,
     )
@@ -2580,18 +1689,8 @@ def run_multibit_experiment(
         max_new_tokens=int(max_new_tokens),
         prompted_generation=bool(dataset_spec["prompted_generation"]),
     )
-    algorithm_config_path = (
-        os.getenv("MARKLLM_ANS_CONFIG", "config/ANS.json")
-        if algorithm_name == "ANS"
-        else (
-            os.getenv("MARKLLM_PACKETMARK_CONFIG", "config/PacketMark.json")
-            if algorithm_name == "PacketMark"
-            else f"config/{algorithm_name}.json"
-        )
-    )
     watermark = AutoWatermark.load(
         algorithm_name,
-        algorithm_config=algorithm_config_path,
         transformers_config=transformers_config,
         **build_algorithm_load_kwargs(
             algorithm_name=algorithm_name,
@@ -2684,29 +1783,32 @@ def run_multibit_experiment(
     config_path = os.path.join(run_dir, "config.json")
     run_id = os.path.basename(run_dir.rstrip(os.sep))
 
-    print(f"[Task] {task_name}")
-    print(f"[Device] {device}")
-    print(f"[Algorithm] {algorithm_name}")
-    print(f"[Dataset] {dataset_name}")
-    print(f"[Samples] {evaluated_samples}; sample IDs {sample_start}..{dataset_obj.prompt_nums - 1}")
-    print(f"[Model Path] {resolved_model_path}")
-    print(f"[Data Path] {resolved_data_path}")
-    print(f"[Run Dir] {run_dir}")
-    print(f"[Sample JSONL checkpoint] {records_jsonl_path}")
-    print(f"[Sample Record Mode] {sample_record_mode}")
-    if net_secret_bit_length is not None:
-        seed_info = net_secret_seed if net_secret_seed is not None else "markllm-net-secret (default)"
-        print(f"[Net Secret] bit_length={int(net_secret_bit_length)} seed={seed_info}")
-    print(f"[WM Editors] {', '.join(editor.__class__.__name__ for editor in wm_editors) if wm_editors else 'none'}")
-    print(f"[UWM Editors] {', '.join(editor.__class__.__name__ for editor in uwm_editors) if uwm_editors else 'none'}")
-    print("[Effective Config]")
-    print(_pretty_json_dumps(algorithm_effective_config))
-    print("[Representation Summary]")
-    if algorithm_representation_summary.get("human_readable"):
-        for line in algorithm_representation_summary["human_readable"]:
-            print(f"- {line}")
+    if algorithm_name == "tracer":
+        print(f"[TRACER] {task_name} | dataset={dataset_name} | samples={evaluated_samples} | device={device}")
     else:
-        print("- No representation summary available.")
+        print(f"[Task] {task_name}")
+        print(f"[Device] {device}")
+        print(f"[Algorithm] {algorithm_name}")
+        print(f"[Dataset] {dataset_name}")
+        print(f"[Samples] {evaluated_samples}; sample IDs {sample_start}..{dataset_obj.prompt_nums - 1}")
+        print(f"[Model Path] {resolved_model_path}")
+        print(f"[Data Path] {resolved_data_path}")
+        print(f"[Run Dir] {run_dir}")
+        print(f"[Sample JSONL checkpoint] {records_jsonl_path}")
+        print(f"[Sample Record Mode] {sample_record_mode}")
+        if net_secret_bit_length is not None:
+            seed_info = net_secret_seed if net_secret_seed is not None else "markllm-net-secret (default)"
+            print(f"[Net Secret] bit_length={int(net_secret_bit_length)} seed={seed_info}")
+        print(f"[WM Editors] {', '.join(editor.__class__.__name__ for editor in wm_editors) if wm_editors else 'none'}")
+        print(f"[UWM Editors] {', '.join(editor.__class__.__name__ for editor in uwm_editors) if uwm_editors else 'none'}")
+        print("[Effective Config]")
+        print(_pretty_json_dumps(algorithm_effective_config))
+        print("[Representation Summary]")
+        if algorithm_representation_summary.get("human_readable"):
+            for line in algorithm_representation_summary["human_readable"]:
+                print(f"- {line}")
+        else:
+            print("- No representation summary available.")
 
     use_sample_secret_runtime = bool(is_standard_eval_task and net_secret_bit_length is not None)
     sample_indices = range(sample_start, dataset_obj.prompt_nums)
@@ -2749,17 +1851,6 @@ def run_multibit_experiment(
             prompt,
             **({} if sample_secret_runtime is None else sample_secret_runtime.generation_kwargs),
         )
-        wm_generation_block_trace = (
-            to_builtin(getattr(watermark, "_last_generated_block_trace", []))
-            if algorithm_name != "tracer" or ac_detailed_records
-            else []
-        )
-        ans_generation_telemetry = (
-            _extract_ans_generation_telemetry(wm_generation_block_trace)
-            if algorithm_name in {"ANS", "PacketMark"}
-            else {}
-        )
-
         if shared_uwm:
             unwatermarked_text = shared_uwm[idx]
             uwm_generation_time = None  # Reused text was not generated in this run.
@@ -2770,33 +1861,20 @@ def run_multibit_experiment(
             if shared_uwm_rows:
                 shared_uwm_rows[idx]["unwatermarked_text"] = unwatermarked_text
 
-        if algorithm_name in {"ANS", "PacketMark", "CertMark"}:
-            wm_edited_text = apply_completion_text_editors(
-                watermarked_text, prompt, wm_editors
-            )
-            uwm_edited_text = apply_completion_text_editors(
-                unwatermarked_text, prompt, uwm_editors
-            )
-        else:
-            wm_edited_text = apply_text_editors(
-                watermarked_text, prompt, wm_editors
-            )
-            uwm_edited_text = apply_text_editors(
-                unwatermarked_text, prompt, uwm_editors
-            )
+        wm_edited_text = apply_text_editors(watermarked_text, prompt, wm_editors)
+        uwm_edited_text = apply_text_editors(unwatermarked_text, prompt, uwm_editors)
 
         detect_kwargs = {"return_dict": True}
-        if not is_standard_eval_task or algorithm_name in {"ANS", "PacketMark", "XMark", "QuantileMark", "CertMark"}:
+        if not is_standard_eval_task:
             detect_kwargs["prompt"] = prompt
         if sample_secret_runtime is not None:
             detect_kwargs.update(sample_secret_runtime.detect_kwargs)
-        if algorithm_name in {"MPAC", "XMark", "QuantileMark", "SegmentWM", "BalanceMark", "WaterMod", "tracer"}:
-            detect_kwargs["detection_mode"] = detection_mode
-            if detection_mode == "blind":
-                detect_kwargs.pop("expected_payload", None)
-                detect_kwargs.pop("message", None)
-                if blind_threshold is not None:
-                    detect_kwargs["blind_threshold"] = float(blind_threshold)
+        detect_kwargs["detection_mode"] = detection_mode
+        if detection_mode == "blind":
+            detect_kwargs.pop("expected_payload", None)
+            detect_kwargs.pop("message", None)
+            if blind_threshold is not None:
+                detect_kwargs["blind_threshold"] = float(blind_threshold)
 
         t0 = time.perf_counter()
         wm_detect = watermark.detect_watermark(wm_edited_text, **detect_kwargs)
@@ -2953,14 +2031,9 @@ def run_multibit_experiment(
             row["uwm_cache_path"] = str(Path(uwm_cache_path).resolve())
             row["uwm_cache_hash"] = None
             row["uwm_cache_protocol"] = cache_manifest.get("protocol") if cache_manifest else None
-        if ans_generation_telemetry:
-            row.update(ans_generation_telemetry)
-        if algorithm_name == "tracer" and ac_detailed_records:
-            row.update(_extract_ac_feedback_record_fields("wm", wm_generation_block_trace))
-        elif algorithm_name == "ANS":
-            row["wm_generation_block_trace_json"] = _json_dumps(
-                wm_generation_block_trace
-            )
+        if ac_detailed_records:
+            trace = to_builtin(getattr(watermark, "_last_generated_block_trace", []))
+            row.update(_extract_ac_feedback_record_fields("wm", trace))
         if algorithm_name == "tracer" and algorithm_effective_config.get("ac_variant") == "raw_bits":
             trace = getattr(watermark, "_last_generated_payload_trace", ())
             row["wm_embedding_steps"] = (
@@ -3037,9 +2110,7 @@ def run_multibit_experiment(
     summary["wm_editors"] = ",".join(editor.__class__.__name__ for editor in wm_editors)
     summary["uwm_editors"] = ",".join(editor.__class__.__name__ for editor in uwm_editors)
     summary["prompt_truncate_mode"] = prompt_truncate_mode
-    summary["effective_prompt_truncate_mode"] = (
-        effective_prompt_truncate_mode
-    )
+    summary["effective_prompt_truncate_mode"] = prompt_truncate_mode
     summary["evaluation_pipeline_version"] = evaluation_pipeline_version
     summary["max_samples"] = int(max_samples)
     summary["sample_start"] = sample_start
@@ -3095,9 +2166,7 @@ def run_multibit_experiment(
                 "uwm_cache_hash": shared_uwm_cache_hash,
                 "uwm_cache_manifest": cache_manifest,
                 "prompt_truncate_mode": prompt_truncate_mode,
-                "effective_prompt_truncate_mode": (
-                    effective_prompt_truncate_mode
-                ),
+                "effective_prompt_truncate_mode": prompt_truncate_mode,
                 "evaluation_pipeline_version": (
                     evaluation_pipeline_version
                 ),
@@ -3129,9 +2198,10 @@ def run_multibit_experiment(
             indent=2,
         )
 
-    print("[Summary]")
-    for key in sorted(summary.keys()):
-        print(f"  {key}: {summary[key]}")
+    if algorithm_name != "tracer":
+        print("[Summary]")
+        for key in sorted(summary.keys()):
+            print(f"  {key}: {summary[key]}")
     print(f"[Result Dir] {run_dir}")
     print(f"[Sample CSV] {records_path}")
     print(f"[Summary CSV] {summary_path}")
@@ -3150,37 +2220,11 @@ def map_attack_name_to_editor_specs(
     attack_ratio: float | None = None,
 ) -> list[str]:
     name = str(attack_name).strip()
-    normalized = name.lower().replace("-", "_").replace(" ", "_")
-
-    def _require_ratio() -> float:
-        if attack_ratio is None:
-            raise ValueError(f"attack_ratio is required for attack '{attack_name}'.")
-        return float(attack_ratio)
-
+    normalized = _normalize_editor_name(name)
     if normalized in {"none", "", "null"}:
         return []
-    if normalized in {"word_d", "word_delete", "word_deletion"}:
-        return [f"word_delete:{_require_ratio()}"]
-    if normalized in {"word_a", "word_add"}:
-        return [f"word_add:{_require_ratio()}"]
-    if normalized in {"word_s", "synonym_replace", "synonym_substitution"}:
-        return [f"synonym_replace:{_require_ratio()}"]
-    if normalized == "copy_paste":
-        return [f"copy_paste:{_require_ratio()}"]
-    if normalized in {
-        "word_d_pure",
-        "word_delete_pure",
-        "word_deletion_pure",
-    }:
-        return [f"word_delete_pure:{_require_ratio()}"]
-    if normalized in {"word_a_pure", "word_add_pure"}:
-        return [f"word_add_pure:{_require_ratio()}"]
-    if normalized in {
-        "word_s_pure",
-        "synonym_replace_pure",
-        "synonym_substitution_pure",
-    }:
-        return [f"synonym_replace_pure:{_require_ratio()}"]
-    if normalized == "copy_paste_pure":
-        return [f"copy_paste_pure:{_require_ratio()}"]
+    if normalized in _WORD_EDITORS:
+        if attack_ratio is None:
+            raise ValueError(f"attack_ratio is required for attack '{attack_name}'.")
+        return [f"{normalized}:{float(attack_ratio)}"]
     return [seg.strip() for seg in name.split(",") if seg.strip()]

@@ -11,14 +11,11 @@ from utils.transformers_config import TransformersConfig
 
 from .core_policy import ACFatalError
 from .core_bucket import BucketPRF
-from .core_frame import FrameCodec
 from .core_ac import BucketCountACCore
 from .core_detect import AssemblyResult, DetectionScore, MultiFrameDetector
 from .core_extract import search_best_multiframe_start
 from .core_syncblock import (
-    BlockDecodeResultV5,
     DetectedBlockResultV5,
-    LogicalSymbolRecordV5,
     PhysicalBlockRecordV5,
     decode_block_after_anchor,
 )
@@ -77,19 +74,14 @@ class TracerConfig(BaseConfig):
         self.precision_B: int = int(cfg.get("precision_B", 32))
         self._ensure_generation_min_length()
 
-        key = cfg.get("key", "default-key")
+        key = cfg.get("key", "")
         if isinstance(key, str):
             self.key: bytes = key.encode("utf-8")
         else:
             self.key = bytes(key)
 
-        self.theta_prefix_len: int = int(cfg.get("theta_prefix_len", 16))
 
-        self.tau: float = float(cfg.get("tau", 0.55))
         self.max_detect_tokens: int = int(cfg.get("max_detect_tokens", 0))
-        self.bit_match_tau: float = float(cfg.get("bit_match_tau", cfg.get("tau", 0.55)))
-        self.print_step_stats: bool = bool(cfg.get("print_step_stats", True))
-        self.print_topk_attempts: bool = bool(cfg.get("print_topk_attempts", False))
         self.ac_diagnostics_enable: bool = bool(cfg.get("ac_diagnostics_enable", False))
         self.ac_diagnostics_output_dir: Optional[str] = cfg.get("ac_diagnostics_output_dir", None)
         self.ac_diagnostics_run_id: Optional[str] = cfg.get("ac_diagnostics_run_id", None)
@@ -107,10 +99,6 @@ class TracerConfig(BaseConfig):
         self.replica_count: int = int(cfg.get("replica_count", 2))
         self.watermark_token_ratio: float = float(cfg.get("watermark_token_ratio", 0.4))
         self.min_watermark_tokens: int = int(cfg.get("min_watermark_tokens", 64))
-        self.replica_window_mode: str = str(cfg.get("replica_window_mode", "contiguous")).strip().lower()
-        self.replica0_window_ratio: float = float(cfg.get("replica0_window_ratio", 0.4))
-        self.guard_window_ratio: float = float(cfg.get("guard_window_ratio", 0.2))
-        self.extract_window_margin: int = int(cfg.get("extract_window_margin", 12))
         self.v5_auto_length_params: bool = bool(cfg.get("v5_auto_length_params", True))
         v5_length_defaults = (
             self._v5_length_defaults(int(self.net_secret_bit_length))
@@ -170,16 +158,6 @@ class TracerConfig(BaseConfig):
             raise ValueError("watermark_token_ratio must be in (0, 1].")
         if self.min_watermark_tokens < 0:
             raise ValueError("min_watermark_tokens must be >= 0.")
-        if self.replica_window_mode not in {"contiguous", "spaced"}:
-            raise ValueError("replica_window_mode must be one of {'contiguous', 'spaced'}.")
-        if self.replica0_window_ratio <= 0.0 or self.replica0_window_ratio >= 1.0:
-            raise ValueError("replica0_window_ratio must be in (0, 1).")
-        if self.guard_window_ratio < 0.0 or self.guard_window_ratio >= 1.0:
-            raise ValueError("guard_window_ratio must be in [0, 1).")
-        if (self.replica0_window_ratio + self.guard_window_ratio) >= 1.0:
-            raise ValueError("replica0_window_ratio + guard_window_ratio must be < 1.0.")
-        if self.extract_window_margin < 0:
-            raise ValueError("extract_window_margin must be >= 0.")
         if self.v5_symbol_bits <= 0:
             raise ValueError("block_symbol_bits must be positive.")
         if self.v5_symbol_bits not in {4, 8}:
@@ -233,35 +211,9 @@ class TracerConfig(BaseConfig):
 
         self.net_secret_bit_length = len(self.secret_bits) if self.net_secret_bit_length is None else int(self.net_secret_bit_length)
 
-        # Keep legacy framing fields for compatibility and debugging.
-        prefix_bits = cfg.get("preamble_bits", "11")
-        if isinstance(prefix_bits, list):
-            self.secret_prefix_bits: List[int] = [int(x) for x in prefix_bits]
-        else:
-            s = str(prefix_bits).strip()
-            if s != "" and any(ch not in "01" for ch in s):
-                raise ValueError("preamble_bits must be a bitstring of '0'/'1'.")
-            self.secret_prefix_bits = [1 if ch == "1" else 0 for ch in s] if s else []
-
-        auto_len_bits = max(1, int(len(self.secret_bits)).bit_length())
-        self.secret_length_bits: int = int(cfg.get("frame_length_bits", auto_len_bits))
-        self.secret_crc_bits: int = int(cfg.get("crc_bits", cfg.get("secret_crc_bits", 32)))
-        self.embed_full_frame_only: bool = bool(cfg.get("embed_full_frame_only", False))
-        self.stop_when_frame_finished: bool = bool(cfg.get("stop_when_frame_finished", False))
         self.secret_bits_pad: int = int(cfg.get("secret_bits_pad", 0))
         if self.secret_bits_pad not in (0, 1):
             raise ValueError("secret_bits_pad must be 0 or 1.")
-        if self.secret_length_bits <= 0:
-            raise ValueError("secret_length_bits must be positive.")
-        if self.secret_crc_bits not in (8, 16, 24, 32):
-            raise ValueError("secret_crc_bits must be one of {8,16,24,32}.")
-
-        max_payload_bits = (1 << self.secret_length_bits) - 1
-        if len(self.secret_bits) > max_payload_bits:
-            raise ValueError(
-                f"secret_bits too long ({len(self.secret_bits)} bits), max supported by "
-                f"secret_length_bits={self.secret_length_bits} is {max_payload_bits}."
-            )
 
         self.frame_data_bits_requested: int = int(cfg.get("frame_data_bits", 32))
         self.frame_data_bits: int = int(self.frame_data_bits_requested)
@@ -314,9 +266,6 @@ class TracerConfig(BaseConfig):
             raise ValueError("ecc_min_parity_symbols must be >= 0.")
         if self.ecc_redundancy_ratio < 1.0:
             raise ValueError("ecc_redundancy_ratio must be >= 1.0.")
-
-        self.framed_secret_bits: List[int] = []
-        self.framed_secret_bitstring: str = ""
 
     def _ensure_generation_min_length(self) -> None:
         max_new_tokens = int(self.gen_kwargs.get("max_new_tokens", 200) or 200)
@@ -386,12 +335,6 @@ class TracerUtils:
         self.cfg = config
         self.bucket_prf = BucketPRF(key=self.cfg.key, M=self.cfg.M)
 
-        self.legacy_frame_codec = FrameCodec(
-            prefix_bits=self.cfg.secret_prefix_bits or [1, 1],
-            length_bits=self.cfg.secret_length_bits,
-            crc_bits=self.cfg.secret_crc_bits,
-            pad_bit=self.cfg.secret_bits_pad,
-        )
         self.payload_codec = PayloadCodec(
             net_secret_bit_length=len(self.cfg.secret_bits),
             frame_data_bits=self.cfg.frame_data_bits_requested,
@@ -452,7 +395,6 @@ class TracerUtils:
         self.cfg.outer_code_symbol_count = int(self.payload_plan.symbol_count)
         self.cfg.outer_code_meta = dict(self.payload_plan.outer_code_meta or {})
         self.uses_syncblock_profile = bool(str(self.payload_plan.unit_kind).strip().lower() == "syncblock")
-        self.logical_symbol_records: list[LogicalSymbolRecordV5] = list(self.payload_plan.logical_symbol_records or [])
         self.physical_block_records: list[PhysicalBlockRecordV5] = list(self.payload_plan.physical_block_records or [])
         self.frame_layout = FrameLayout(
             frame_count=int(self.payload_plan.frame_count),
@@ -485,9 +427,6 @@ class TracerUtils:
             self.frame_records = self.frame_codec_v2.build_all_frames(self.payload_plan.frame_data_chunks)
         self.detector = MultiFrameDetector()
 
-        all_frame_bits = "".join(record.frame_bits for record in self.frame_records)
-        self.cfg.framed_secret_bits = self.bitstring_to_bits(all_frame_bits)
-        self.cfg.framed_secret_bitstring = all_frame_bits
         self.default_ac_core = self.make_frame_ac_core(self.frame_records[0].frame_bits)
 
     def compute_watermark_token_budget(self, max_new_tokens: int) -> int:
@@ -519,33 +458,13 @@ class TracerUtils:
     # -------- bit/frame helpers --------
     @staticmethod
     def bits_to_bitstring(bits: Sequence[int]) -> str:
-        return FrameCodec.bits_to_bitstring(bits)
+        return "".join("1" if int(bit) else "0" for bit in bits)
 
     @staticmethod
     def bitstring_to_bits(s: str) -> List[int]:
-        return FrameCodec.bitstring_to_bits(s)
-
-    @staticmethod
-    def int_to_bits(value: int, width: int) -> List[int]:
-        return FrameCodec.int_to_bits(value, width)
-
-    @staticmethod
-    def bits_to_int_msb_first(bits: Sequence[int]) -> int:
-        return FrameCodec.bits_to_int_msb(bits)
-
-    def compute_crc_bits(self, payload_bits: Sequence[int]) -> List[int]:
-        return self.legacy_frame_codec.compute_crc_bits(payload_bits)
-
-    def build_framed_message_bits(self, payload_bits: Sequence[int]) -> List[int]:
-        return self.legacy_frame_codec.build_frame(payload_bits)
-
-    @property
-    def frame_header_bits(self) -> int:
-        return int(self.frame_layout.frame_sync_bits + self.frame_layout.frame_index_bits)
-
-    @property
-    def min_complete_frame_bits(self) -> int:
-        return int(self.frame_layout.frame_total_bits)
+        if any(char not in "01" for char in s):
+            raise ValueError("bitstring must only contain '0' and '1'")
+        return [1 if char == "1" else 0 for char in s]
 
     @property
     def frame_total_bits(self) -> int:
@@ -582,16 +501,10 @@ class TracerUtils:
 
     def parse_fixed_frame_bits(self, frame_bits: str) -> ParsedFrame:
         if self.frame_codec_v2 is None:
-            raise RuntimeError("parse_fixed_frame_bits is unavailable for slot-based or segment-based profiles.")
+            raise RuntimeError("parse_fixed_frame_bits is unavailable for syncblock profiles.")
         return self.frame_codec_v2.parse_fixed_frame(frame_bits)
 
 
-
-
-    def get_block_record(self, block_index: int) -> PhysicalBlockRecordV5:
-        if not self.uses_syncblock_profile:
-            raise RuntimeError("get_block_record is only available for syncblock-based profiles.")
-        return self.physical_block_records[int(block_index)]
 
 
     def decode_payload_from_chunks(self, frame_data_chunks: list[str]) -> DecodedPayloadResult:
@@ -622,56 +535,32 @@ class TracerUtils:
             threshold=self.cfg.detect_score_threshold,
         )
 
-    def get_message_prefix(self, total_bits: int) -> List[int]:
-        return self.default_ac_core.get_message_prefix(total_bits)
-
-    def message_idx(self, consumed_bits: int, B: int) -> int:
-        return self.default_ac_core.message_idx(consumed_bits, B)
-
     # -------- bucket --------
     def bucket(
         self,
-        t: int | None = None,
-        token_id: int | None = None,
         *,
-        frame_idx: int | None = None,
-        local_step: int | None = None,
+        token_id: int,
+        frame_idx: int,
+        local_step: int,
     ) -> int:
-        return self.bucket_prf.bucket(t=t, token_id=token_id, frame_idx=frame_idx, local_step=local_step)
+        return self.bucket_prf.bucket(token_id=token_id, frame_idx=frame_idx, local_step=local_step)
 
     def count_update(
         self,
         counts_prev: List[int],
-        t: int | None = None,
-        token_id: int | None = None,
         *,
-        frame_idx: int | None = None,
-        local_step: int | None = None,
+        token_id: int,
+        frame_idx: int,
+        local_step: int,
     ) -> Tuple[int, List[int]]:
         return self.bucket_prf.count_update(
             counts_prev,
-            t=t,
             token_id=token_id,
             frame_idx=frame_idx,
             local_step=local_step,
         )
 
     # -------- entropy / AC --------
-    @staticmethod
-    def _entropy_bits(p: List[float], eps: float = 1e-12) -> float:
-        return BucketCountACCore.entropy_bits(p, eps=eps)
-
-    @staticmethod
-    def _mix_with_uniform(p: List[float], lam: float) -> List[float]:
-        return BucketCountACCore.mix_with_uniform(p, lam)
-
-    def _find_lambda_for_target_entropy(
-        self,
-        p_tilde: List[float],
-        H_target_bits: float,
-    ) -> Tuple[float, List[float], float]:
-        return self.default_ac_core.find_lambda_for_target_entropy(p_tilde, H_target_bits)
-
     def algorithm3_entropy_controlled_bucket_probs(
         self,
         counts_prev: List[int],
@@ -703,26 +592,6 @@ class TracerUtils:
             progress_bits=progress_bits,
             total_bits=total_bits,
         )
-
-    @staticmethod
-    def _common_prefix_len(a: int, b: int, B: int) -> int:
-        return BucketCountACCore.common_prefix_len(a, b, B)
-
-    def select_bucket_update_interval_and_consume_bits(
-        self,
-        interval: Tuple[int, int],
-        probs: List[float],
-        bitpos: int,
-        ac_core: Optional[BucketCountACCore] = None,
-    ) -> Tuple[int, Tuple[int, int], int]:
-        core = self.default_ac_core if ac_core is None else ac_core
-        try:
-            return core.embed_step(interval=interval, probs=probs, consumed_bits=bitpos)
-        except ValueError as exc:
-            raise ACFatalError("INVALID_AC_STATE", str(exc)) from exc
-        except RuntimeError as exc:
-            # RuntimeError here is used for zero-mass target bucket.
-            raise ACFatalError("ZERO_BUCKET_MASS", str(exc)) from exc
 
     def select_bucket_update_interval_and_consume_bits_with_info(
         self,
@@ -800,9 +669,10 @@ class TracerUtils:
                 return_debug=return_debug,
             )
         K = self.cfg.K0
-        attempt_logs: List[Dict[str, Any]] = []
+        attempt_count = 0
 
         while K <= self.cfg.Kmax:
+            attempt_count += 1
             topk = torch.topk(logits_last, k=min(K, logits_last.shape[-1]), dim=-1)
             token_ids = topk.indices.tolist()
             scores = topk.values
@@ -819,30 +689,14 @@ class TracerUtils:
                 filtered_w.append(float(p))
                 target_bucket_mass += float(p)
 
-            attempt_logs.append({
-                "t": int(t),
-                "K": int(K),
-                "target_bucket": int(b_t),
-                "target_bucket_mass_in_topk": float(target_bucket_mass),
-                "num_candidates_in_bucket": int(len(filtered_ids)),
-            })
-
             if filtered_ids:
                 selected = self._select_bucket_token(logits_last, filtered_ids)
                 if not return_debug:
                     return selected
-                emit_eta_debug = (
-                    (
-                        bool(getattr(self.cfg, "print_step_stats", False))
-                        or bool(getattr(self.cfg, "ac_diagnostics_enable", False))
-                    )
-                    and str(getattr(self.cfg, "ac_effective_profile", getattr(self.cfg, "ac_profile", ""))).strip().lower()
-                    == "raw_bits"
-                )
                 debug = {
                     "sampling_strategy": "top_k",
                     "K_used": int(len(token_ids)),
-                    "attempt_count": int(len(attempt_logs)),
+                    "attempt_count": attempt_count,
                     "target_bucket": int(b_t),
                     "target_bucket_mass_in_topk": float(target_bucket_mass),
                     "target_bucket_mass_in_pool": float(target_bucket_mass),
@@ -851,7 +705,7 @@ class TracerUtils:
                     "candidate_pool_size": int(len(token_ids)),
                     "selected_token_prob": filtered_w[filtered_ids.index(selected)],
                 }
-                if emit_eta_debug:
+                if self.cfg.ac_diagnostics_enable and self.cfg.ac_effective_profile == "raw_bits":
                     debug["eta_actual_pool"] = self.compute_bucket_mass_from_candidate_pool(
                         token_ids,
                         probs,
@@ -861,14 +715,6 @@ class TracerUtils:
                 return selected, debug
 
             K = min(2 * K, self.cfg.Kmax + 1)
-
-        if self.cfg.print_step_stats and attempt_logs:
-            last = attempt_logs[-1]
-            print(
-                f"[AC step {t:03d}] FAILED b_t={b_t} "
-                f"last_K={last['K']} target_mass={last['target_bucket_mass_in_topk']:.6f} "
-                f"count={last['num_candidates_in_bucket']}"
-            )
 
         raise ACFatalError(
             "TARGET_BUCKET_UNAVAILABLE",
@@ -914,14 +760,6 @@ class TracerUtils:
             selected = self._select_bucket_token(logits_last, filtered_ids)
             if not return_debug:
                 return selected
-            emit_eta_debug = (
-                (
-                    bool(getattr(self.cfg, "print_step_stats", False))
-                    or bool(getattr(self.cfg, "ac_diagnostics_enable", False))
-                )
-                and str(getattr(self.cfg, "ac_effective_profile", getattr(self.cfg, "ac_profile", ""))).strip().lower()
-                == "raw_bits"
-            )
             debug = {
                 "sampling_strategy": "top_p",
                 "top_p": float(self.cfg.bucket_top_p),
@@ -940,7 +778,7 @@ class TracerUtils:
                 "target_bucket_candidate_count": int(len(filtered_ids)),
                 "selected_token_prob": filtered_w[filtered_ids.index(selected)],
             }
-            if emit_eta_debug:
+            if self.cfg.ac_diagnostics_enable and self.cfg.ac_effective_profile == "raw_bits":
                 candidate_ids = [int(x) for x in sorted_ids[:pool_limit].tolist()]
                 candidate_weights = [float(x) for x in sorted_probs[:pool_limit].tolist()]
                 candidate_total = sum(max(0.0, float(x)) for x in candidate_weights)
@@ -956,22 +794,11 @@ class TracerUtils:
                 )
             return selected, debug
 
-        if self.cfg.print_step_stats:
-            print(
-                f"[AC step {t:03d}] FAILED b_t={b_t} top_p={self.cfg.bucket_top_p:.4f} "
-                f"nucleus_size={nucleus_size} max_k={max_k_cap} count=0"
-            )
-
         raise ACFatalError(
             "TARGET_BUCKET_UNAVAILABLE",
             f"t={t} b_t={b_t} no token found in target bucket with top_p={self.cfg.bucket_top_p} "
             f"up to bucket_top_p_max_k={max_k_cap}",
         )
-
-    # -------- frame recovery --------
-    def parse_framed_bitstream(self, bitstring: str) -> Dict[str, Any]:
-        return self.legacy_frame_codec.parse_bitstream(bitstring)
-
 
 class Tracer(BaseWatermark):
     @dataclass
@@ -984,17 +811,6 @@ class Tracer(BaseWatermark):
         decode_error: Optional[Dict[str, Any]]
 
 
-
-    @dataclass
-    class DecodeAttempt:
-        start_token: int
-        parsed_frames: List[ParsedFrame]
-        frame_states: List["Tracer.FrameDecodeState"]
-        assembly: AssemblyResult
-        decoded_payload: DecodedPayloadResult
-        detection: DetectionScore
-        failure_reason: Optional[str]
-        tokens_consumed: int
 
     def __init__(
         self,
@@ -1866,18 +1682,6 @@ class Tracer(BaseWatermark):
 
         max_new = int(generation_kwargs.get("max_new_tokens", 200))
 
-        if cfg.embed_full_frame_only and self.utils.frame_count == 0:
-            encoded = cfg.generation_model.generate(
-                input_ids=input_ids,
-                attention_mask=attention_mask,
-                **generation_kwargs,
-            )
-            return tok.decode(
-                encoded[0],
-                skip_special_tokens=True,
-                clean_up_tokenization_spaces=False,
-            )
-
         generated_ids: List[int] = []
         decoder_seed_len = 0
         if is_encoder_decoder:
@@ -2086,13 +1890,7 @@ class Tracer(BaseWatermark):
                         **dict(topk_debug_compact),
                     }
                     current_payload_trace.setdefault("payload_debug_steps", []).append(step_debug)
-                    should_emit_raw_bits_diagnostics = (
-                        str(getattr(cfg, "ac_effective_profile", getattr(cfg, "ac_profile", ""))).strip().lower()
-                        == "raw_bits"
-                    )
-                    if should_emit_raw_bits_diagnostics and (
-                        bool(getattr(cfg, "ac_diagnostics_enable", False)) or bool(cfg.print_step_stats)
-                    ):
+                    if cfg.ac_diagnostics_enable and cfg.ac_effective_profile == "raw_bits":
                         eta_actual_pool = [
                             float(x) for x in topk_debug_compact.get("eta_actual_pool", [])
                         ]
@@ -2107,15 +1905,6 @@ class Tracer(BaseWatermark):
                             bucket_probs,
                             log_base="2",
                         )
-                    else:
-                        eta_actual_pool = []
-                        H_eta_bits = 0.0
-                        KL_eta_pi_nats = 0.0
-                        KL_eta_pi_bits = 0.0
-                        kl_warning_count = 0
-                        kl_warning_count_bits = 0
-
-                    if should_emit_raw_bits_diagnostics and bool(getattr(cfg, "ac_diagnostics_enable", False)):
                         self._write_ac_diagnostic_step(
                             {
                                 "run_id": getattr(cfg, "ac_diagnostics_run_id", None),
@@ -2160,33 +1949,6 @@ class Tracer(BaseWatermark):
                             frame_index=int(frame_index),
                         )
 
-                    if (
-                        bool(cfg.print_step_stats)
-                        and should_emit_raw_bits_diagnostics
-                    ):
-                        print(
-                            "[AC raw_bits entropy] "
-                            f"frame={int(frame_index)} step={int(local_step)} "
-                            f"token={int(next_id)} "
-                            f"bitpos={int(bitpos_before)}->{int(bitpos)} "
-                            f"k={int(step_debug['k'])} "
-                            f"bucket={int(target_bucket)} sampled_bucket={int(sampled_bucket)} "
-                            f"remaining={float(max(0, frame_bits_len - bitpos_before) / float(max(1, frame_bits_len))):.6f} "
-                            f"H_base={float(entropy_info.get('H_base_bits', 0.0)):.6f} "
-                            f"H_pi={float(entropy_info.get('H_after_mix_bits', 0.0)):.6f} "
-                            f"H_eta={float(H_eta_bits):.6f} "
-                            f"lambda={float(entropy_info.get('lambda', 0.0)):.6f} "
-                            f"KL_eta_pi={float(KL_eta_pi_nats):.6f}nats/{float(KL_eta_pi_bits):.6f}bits "
-                            f"target_p={float(target_bucket_prob):.6f} "
-                            f"max_p={float(step_debug['max_bucket_prob']):.6f} "
-                            f"strategy={topk_debug_compact.get('sampling_strategy')} "
-                            f"pool={int(topk_debug_compact.get('candidate_pool_size', 0) or 0)} "
-                            f"K={int(topk_debug_compact.get('K_used', 0) or 0)} "
-                            f"target_candidates={int(topk_debug_compact.get('target_bucket_candidate_count', 0) or 0)} "
-                            f"eta={eta_actual_pool} "
-                            f"counts_before={counts_before} "
-                            f"counts_after={counts_after}"
-                        )
                 local_step += 1
                 if bitpos >= frame_bits_len:
                     finished_trace = current_payload_trace
@@ -2389,40 +2151,6 @@ class Tracer(BaseWatermark):
             -int(start_token),
         )
 
-    def _frame_attempt_is_exact(self, attempt: Dict[str, Any]) -> bool:
-        parsed = attempt.get("parsed_frame")
-        return bool(getattr(parsed, "frame_ok", False))
-
-    def _frame_attempt_rank(self, attempt: Dict[str, Any]) -> Tuple[int, float, int]:
-        parsed = attempt.get("parsed_frame")
-        frame_ok = int(bool(getattr(parsed, "frame_ok", False)))
-        quality = float(getattr(parsed, "quality_score", 0.0) if parsed is not None else 0.0)
-        return (
-            frame_ok,
-            quality,
-            -int(attempt.get("start_token", 0)),
-        )
-
-
-
-
-
-
-
-
-    def _decode_frame_from_start(self, token_ids: List[int], start_token: int, frame_index: int) -> Dict[str, Any]:
-        state = self._decode_single_frame(token_ids, start_cursor=int(start_token), frame_index=int(frame_index))
-        parsed = state.parsed_frame
-        return {
-            "start_token": int(start_token),
-            "frame_index": int(frame_index),
-            "parsed_frame": parsed,
-            "frame_state": state,
-            "score": float(getattr(parsed, "quality_score", 0.0) if parsed is not None else 0.0),
-        }
-
-
-
     def _decode_single_frame(
         self,
         local_token_ids: List[int],
@@ -2533,45 +2261,6 @@ class Tracer(BaseWatermark):
             "tokens_consumed": int(cursor),
             "score": float(detection.score),
         }
-
-
-
-
-    def _decode_syncblock_candidate(
-        self,
-        *,
-        token_ids: List[int],
-        record: PhysicalBlockRecordV5,
-        candidate: AnchorCandidateV5,
-    ) -> tuple[BlockDecodeResultV5, dict[str, Any]]:
-        cfg = self.config
-        state = decode_block_after_anchor(
-            token_ids=token_ids,
-            start_cursor=int(candidate.end_token),
-            block_record=record,
-            bucket_count=int(cfg.M),
-            ac_core=self.utils.make_frame_ac_core(record.payload_bits),
-            key=cfg.key,
-            probs_fn=self.utils.algorithm3_entropy_controlled_bucket_probs,
-            decode_step_fn=self.utils.decode_step_from_observed_bucket,
-            count_update_fn=self.utils.count_update,
-            bucket_fn=self.utils.bucket,
-            check_type=str(cfg.block_local_check_type),
-        )
-        return state, {
-            "start_token": int(state.start_token),
-            "next_cursor": int(state.next_cursor),
-            "tokens_consumed": int(state.tokens_consumed),
-            "raw_payload_bits": str(state.raw_payload_bits),
-            "symbol_bits": str(state.symbol_bits),
-            "symbol_value": int(state.symbol_value) if state.symbol_value is not None else None,
-            "observed_check_bits": str(state.observed_check_bits),
-            "expected_check_bits": str(state.expected_check_bits),
-            "local_check_ok": bool(state.local_check_ok),
-            "status": str(state.status),
-            "decode_error": state.decode_error,
-        }
-
 
 
 
@@ -3010,7 +2699,7 @@ class Tracer(BaseWatermark):
                 and len(prompt_text) > 0
                 and str(text).startswith(prompt_text)
             ):
-                # Match ANS semantics: split the exact source string first,
+                # Split the exact source string first,
                 # then tokenize only the generated continuation. Tokenizing
                 # prompt and full text separately can disagree at their
                 # boundary, especially for prompted CNN/DailyMail inputs.

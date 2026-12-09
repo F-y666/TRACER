@@ -98,7 +98,6 @@ def main():
                 command.extend([
                     "--ac_variant", "raw_bits", "--ac_profile", "raw_bits",
                     "--ac_precision_B", str(precision), "--ac_diagnostics_enable", "true",
-                    "--ac_print_step_stats", "false",
                 ])
                 records = run(command, dry_run=args.dry_run, gpus=args.gpus, record_root=root)
                 if not args.dry_run:

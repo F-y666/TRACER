@@ -70,8 +70,6 @@ def load_source(records, edits, method, budget, rates):
     fingerprint = {str(records): digest(records), str(config_path): digest(config_path)}
     for attack, rate in [("none", 0.0)] + [(a, rate) for a in ATTACKS for rate in rates]:
         name = "no_attack" if attack == "none" else attack
-        if method == "SegmentWM":
-            name = name.removesuffix("_pure")
         folder = edits / name / ("rate_" + f"{rate:.2f}".replace(".", "p"))
         summary = folder / "summary_metrics.csv"
         if not (folder / ".done").is_file():

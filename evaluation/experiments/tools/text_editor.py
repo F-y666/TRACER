@@ -69,165 +69,6 @@ def _apply_span_replacements(
 
 
 class WordDeletion(TextEditor):
-    """Delete words randomly from the text."""
-
-    def __init__(self, ratio: float, seed: int | None = None) -> None:
-        """
-            Initialize the word deletion editor.
-
-            Parameters:
-                ratio (float): The ratio of words to delete.
-        """
-        self.ratio = _validate_ratio(ratio)
-        self.rng = random.Random(seed)
-
-    def edit(self, text: str, reference=None):
-        """Delete words randomly from the text."""
-
-        # Handle empty string input
-        if not text:  
-            return text
-
-        word_list = text.split()
-        delete_count = min(int(round(self.ratio * len(word_list))), len(word_list))
-        if delete_count <= 0:
-            return text
-
-        delete_indices = set(self.rng.sample(range(len(word_list)), delete_count))
-        edited_words = [
-            word for idx, word in enumerate(word_list)
-            if idx not in delete_indices
-        ]
-
-        # Join the words back into a single string
-        deleted_text = ' '.join(edited_words)
-
-        return deleted_text
-
-
-class WordAddition(TextEditor):
-    """Insert words sampled from the original text."""
-
-    def __init__(self, ratio: float, seed: int | None = None) -> None:
-        self.ratio = _validate_ratio(ratio)
-        self.rng = random.Random(seed)
-
-    def edit(self, text: str, reference=None):
-        if not text:
-            return text
-
-        word_list = text.split()
-        add_count = int(round(self.ratio * len(word_list)))
-        if add_count <= 0:
-            return text
-
-        edited_words = list(word_list)
-        for _ in range(add_count):
-            inserted_word = self.rng.choice(word_list)
-            insert_index = self.rng.randrange(len(edited_words) + 1)
-            edited_words.insert(insert_index, inserted_word)
-
-        return ' '.join(edited_words)
-
-
-class SynonymSubstitution(TextEditor):
-    """Randomly replace words with synonyms from WordNet."""
-
-    def __init__(self, ratio: float, seed: int | None = None) -> None:
-        """
-            Initialize the synonym substitution editor.
-
-            Parameters:
-                ratio (float): The ratio of words to replace.
-        """
-        self.ratio = _validate_ratio(ratio)
-        self.rng = random.Random(seed)
-        _ensure_project_wordnet()
-
-    def edit(self, text: str, reference=None):
-        """Randomly replace words with synonyms from WordNet."""
-        words = text.split()
-        num_words = len(words)
-        
-        # Dictionary to cache synonyms for words
-        word_synonyms = {}
-
-        # First pass: Identify replaceable words and cache their synonyms
-        replaceable_indices = []
-        for i, word in enumerate(words):
-            if word not in word_synonyms:
-                synonyms = [syn for syn in wordnet.synsets(word) if len(syn.lemmas()) > 1]
-                word_synonyms[word] = synonyms
-            if word_synonyms[word]:
-                replaceable_indices.append(i)
-
-        # Calculate the number of words to replace
-        num_to_replace = min(int(round(self.ratio * num_words)), len(replaceable_indices))
-
-        # Randomly select words to replace
-        if num_to_replace > 0:
-            indices_to_replace = self.rng.sample(replaceable_indices, num_to_replace)
-        
-            # Perform replacement
-            for i in indices_to_replace:
-                synonyms = word_synonyms[words[i]]
-                chosen_syn = self.rng.choice(synonyms)
-                new_word = self.rng.choice(chosen_syn.lemmas()[1:]).name().replace('_', ' ')
-                words[i] = new_word
-
-        # Join the words back into a single string
-        replaced_text = ' '.join(words)
-
-        return replaced_text
-
-
-class CopyPasteTextEditor(TextEditor):
-    """Copy a span of words and overwrite another span with it."""
-
-    def __init__(self, ratio: float, seed: int | None = None) -> None:
-        self.ratio = _validate_ratio(ratio)
-        self.rng = random.Random(seed)
-
-    def edit(self, text: str, reference=None):
-        if not text:
-            return text
-
-        word_list = text.split()
-        if len(word_list) < 2:
-            return text
-
-        span_len = int(round(self.ratio * len(word_list)))
-        span_len = min(max(span_len, 0), len(word_list) - 1)
-        if span_len <= 0:
-            return text
-
-        max_start = len(word_list) - span_len
-        source_start = self.rng.randrange(max_start + 1)
-
-        non_overlap_targets = [
-            idx
-            for idx in range(max_start + 1)
-            if idx != source_start and (
-                idx + span_len <= source_start or idx >= source_start + span_len
-            )
-        ]
-        if non_overlap_targets:
-            target_start = self.rng.choice(non_overlap_targets)
-        else:
-            candidate_targets = [
-                idx for idx in range(max_start + 1) if idx != source_start
-            ]
-            if not candidate_targets:
-                return text
-            target_start = self.rng.choice(candidate_targets)
-
-        copied_words = word_list[source_start: source_start + span_len]
-        edited_words = list(word_list)
-        edited_words[target_start: target_start + span_len] = copied_words
-        return ' '.join(edited_words)
-
-
-class PureWordDeletion(TextEditor):
     """Delete selected word spans without reformatting the remaining text."""
 
     def __init__(self, ratio: float, seed: int | None = None) -> None:
@@ -252,7 +93,7 @@ class PureWordDeletion(TextEditor):
         )
 
 
-class PureWordAddition(TextEditor):
+class WordAddition(TextEditor):
     """Insert sampled words while leaving every original character intact."""
 
     def __init__(self, ratio: float, seed: int | None = None) -> None:
@@ -289,7 +130,7 @@ class PureWordAddition(TextEditor):
         )
 
 
-class PureSynonymSubstitution(TextEditor):
+class SynonymSubstitution(TextEditor):
     """Replace selected word spans while preserving untouched source text."""
 
     def __init__(self, ratio: float, seed: int | None = None) -> None:
@@ -337,7 +178,7 @@ class PureSynonymSubstitution(TextEditor):
         )
 
 
-class PureCopyPasteTextEditor(TextEditor):
+class CopyPasteTextEditor(TextEditor):
     """Copy one word span range over another without reformatting the rest."""
 
     def __init__(self, ratio: float, seed: int | None = None) -> None:

@@ -68,7 +68,7 @@ def main() -> int:
     parser.add_argument(
         "--attacks",
         nargs="+",
-        default=["word_delete_pure", "word_add_pure"],
+        default=["word_delete", "word_add"],
     )
     parser.add_argument("--attack-ratio", type=float, default=0.15)
     parser.add_argument("--attack-seed", type=int, default=42)

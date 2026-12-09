@@ -1,4 +1,4 @@
-"""Re-run pure/local robustness attacks from saved pre-attack generations.
+"""Replay text edits on saved clean generations.
 
 Each worker loads one watermark/model pair, reads the original
 ``watermarked_text`` from saved generation records, applies all requested
@@ -11,7 +11,6 @@ from __future__ import annotations
 import argparse
 import csv
 import json
-import os
 import re
 import sys
 import time
@@ -363,7 +362,7 @@ def _build_row(
                 blind_extracted = blind_extracted[: len(bits)]
             blind_match = bool(bits and blind_extracted == bits)
             score = _blind_score(blind)
-            if algorithm in {"tracer", "ANS"}:
+            if algorithm == "tracer":
                 accepted = bool(
                     blind.get("blind_is_watermarked", blind.get("is_watermarked", False))
                 )
@@ -471,7 +470,6 @@ def _write_outputs(
         "attack_seed": attack_seed,
         "attack_scope": attack_scope,
         "detection_context": detection_context,
-        "attack_implementation": "pure/local; preserves untouched source formatting",
         "source_records": str(source_records),
         "source_uses_column": "watermarked_text",
         "edited_records_source": (
@@ -506,11 +504,10 @@ def _load_watermark(
     tokenizer = AutoTokenizer.from_pretrained(model_path)
     if tokenizer.pad_token_id is None and tokenizer.eos_token_id is not None:
         tokenizer.pad_token = tokenizer.eos_token
-    # AC syncblock replay, like ANS/PacketMark/XMark extraction, only needs
-    # the tokenizer. Generation callers must explicitly request the model.
+    # TRACER extraction only needs the tokenizer.
     model = (
         object()
-        if not load_generation_model and algorithm in {"tracer", "ANS", "PacketMark", "XMark"}
+        if algorithm == "tracer" and not load_generation_model
         else eval_core.load_model(model_path, device=device)
     )
     transformers_config = eval_core.build_transformers_config(
@@ -544,7 +541,6 @@ def _load_watermark(
             "ac_robust_ablation": str(
                 source_effective.get("ac_robust_ablation") or "full"
             ),
-            "print_step_stats": False,
             "ac_diagnostics_enable": False,
         }
         for key in (
@@ -609,15 +605,6 @@ def _load_watermark(
                     "v5_layout_fallback_radius": fallback_radius,
                 }
             )
-    algorithm_config = (
-        os.getenv("MARKLLM_ANS_CONFIG", "config/ANS.json")
-        if algorithm == "ANS"
-        else (
-            os.getenv("MARKLLM_PACKETMARK_CONFIG", "config/PacketMark.json")
-            if algorithm == "PacketMark"
-            else f"config/{algorithm}.json"
-        )
-    )
     load_kwargs = eval_core.build_algorithm_load_kwargs(
         algorithm_name=algorithm,
         task_name="robustness",
@@ -641,7 +628,6 @@ def _load_watermark(
                 load_kwargs[key] = source_effective[key]
     watermark = AutoWatermark.load(
         algorithm,
-        algorithm_config=algorithm_config,
         transformers_config=transformers_config,
         **load_kwargs,
     )
@@ -719,54 +705,6 @@ def _validate_segmentwm_detector_compatibility(
             "SegmentWM detector is incompatible with the saved generation: "
             + "; ".join(mismatches)
         )
-
-
-def _validate_packetmark_detector_compatibility(
-    source_config: dict[str, Any],
-    detector_config: dict[str, Any],
-) -> None:
-    """Reject replay when the saved PacketMark carrier cannot be verified."""
-    source = source_config.get("algorithm_effective_config")
-    if not isinstance(source, dict):
-        raise ValueError("PacketMark saved generation lacks algorithm_effective_config")
-    # Extraction-only search settings may intentionally differ in an ablation.
-    # These fields instead define the generated carrier and authenticated record.
-    critical = (
-        "protocol_version", "key", "block_id", "target_completion_tokens",
-        "robust_framing_enabled", "robust_framing_version", "robust_frame_nonce",
-        "robust_frame_tag_bits", "highrate_carrier_symbol_count",
-        "highrate_record_mode", "highrate_direct_record_budget",
-        "highrate_direct_record_nonce", "check_bits",
-        "highrate_outer_codeword_symbols",
-    )
-    missing = [f"{side}.{key}" for side, config in
-               (("source", source), ("detector", detector_config))
-               for key in critical if key not in config or config[key] is None]
-    if missing:
-        raise ValueError("PacketMark replay cannot verify missing fields: " + ", ".join(missing))
-    width = source_config.get("net_secret_bit_length")
-    if width is None or detector_config.get("payload_length") is None:
-        raise ValueError("PacketMark replay requires source and detector payload widths")
-    if int(width) != int(detector_config["payload_length"]):
-        raise ValueError("PacketMark detector payload width differs from saved generation")
-    mismatches = []
-    for key in critical:
-        saved, current = source[key], detector_config[key]
-        if key == "highrate_outer_codeword_symbols":
-            if not isinstance(saved, dict) or not isinstance(current, dict):
-                raise ValueError("PacketMark replay requires explicit codeword-length mappings")
-            saved = {str(k): v for k, v in saved.items()}
-            current = {str(k): v for k, v in current.items()}
-            if str(width) not in saved or str(width) not in current:
-                raise ValueError("PacketMark codeword-length mapping lacks the saved payload width")
-            # Only the length for the payload being replayed defines this carrier.
-            saved, current = saved[str(width)], current[str(width)]
-        if saved != current:
-            # Do not expose the key or other potentially sensitive values in logs.
-            mismatches.append(key)
-    if mismatches:
-        raise ValueError("PacketMark detector is incompatible with the saved generation: "
-                         + ", ".join(mismatches))
 
 
 def main() -> int:
@@ -885,10 +823,6 @@ def main() -> int:
         )
     elif args.algorithm == "SegmentWM":
         _validate_segmentwm_detector_compatibility(
-            source_config, detector_effective_config
-        )
-    elif args.algorithm == "PacketMark":
-        _validate_packetmark_detector_compatibility(
             source_config, detector_effective_config
         )
     threshold = BLIND_THRESHOLDS_1E2.get(args.algorithm)

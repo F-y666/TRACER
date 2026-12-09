@@ -55,7 +55,6 @@ def _collect_ac_config_overrides(args: argparse.Namespace) -> dict[str, object]:
         "ac_bucket_top_p_max_k": "bucket_top_p_max_k",
         "ac_diagnostics_enable": "ac_diagnostics_enable",
         "ac_diagnostics_output_dir": "ac_diagnostics_output_dir",
-        "ac_print_step_stats": "print_step_stats",
     }
     overrides: dict[str, object] = {}
     for arg_name, config_name in mapping.items():
@@ -209,7 +208,6 @@ if __name__ == "__main__":
     parser.add_argument("--ac_bucket_top_p_max_k", type=int, default=None)
     parser.add_argument("--ac_diagnostics_enable", type=_str2bool, default=None)
     parser.add_argument("--ac_diagnostics_output_dir", type=str, default=None)
-    parser.add_argument("--ac_print_step_stats", type=_str2bool, default=None)
     parser.add_argument("--net_secret_bit_length", type=int, default=None)
     parser.add_argument("--net_secret_seed", type=str, default=None)
     parser.add_argument("--uwm_cache_path", type=str, default=None)

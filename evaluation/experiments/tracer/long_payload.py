@@ -23,10 +23,11 @@ import time
 REPO = Path(__file__).resolve().parents[3]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
+
+from evaluation.launcher import ATTACKS, RATES
+
 DATASETS = ("c4", "cnn_dailymail")
 NEW_CASES = ((64, 12, 300), (64, 16, 300), (128, 20, 300), (128, 20, 512), (128, 24, 512))
-ATTACKS = ("word_delete_pure", "word_add_pure", "synonym_replace_pure", "copy_paste_pure")
-RATES = (0.05, 0.10, 0.15)
 JOBS = ["none:0"] + [f"{a}:{r:.2f}" for a in ATTACKS for r in RATES]
 STOP = threading.Event()
 ACTIVE = set()

@@ -14,10 +14,12 @@ import sys
 
 REPO = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(REPO))
+
+from evaluation.launcher import ATTACKS
+
 CASES = (64, 128)
 DELTA = 10.0
 DEFAULT_ROOT = 'evaluation/results/segment/strength_c4_delta10_20261107'
-ATTACKS = ('word_delete', 'word_add', 'synonym_replace', 'copy_paste')
 
 
 def budget_for(args, bits):
@@ -138,12 +140,6 @@ def clean_worker(args):
     torch.cuda.empty_cache()
     # Exact saved-prefix handling, matching the existing baseline replay protocol.
     subprocess.run(replay_command(args.root, bits, records, args), check=True)
-    # The shared replay writer historically labels every attack as pure/local.
-    # These jobs intentionally retain SegmentWM's split/join attack protocol.
-    for config_path in (args.root/'clean_replay'/f'SegmentWM_{bits}bit_delta{getattr(args, "delta", DELTA):g}'/'c4').glob('*/*/config.json'):
-        config = read(config_path)
-        config['attack_implementation'] = ('none' if config['attack']=='none' else 'legacy non-pure split/join')
-        save(config_path, config)
 
 
 def quality_worker(args):
@@ -250,7 +246,7 @@ def summarize_robustness(args):
     with (args.root/'robustness_summary.csv').open('w',newline='') as handle:
         writer=csv.DictWriter(handle,fieldnames=list(cells[0]));writer.writeheader();writer.writerows(cells)
     save(args.root/'robustness_summary.json',dict(complete=True,cells=len(cells),aggregates=aggregates,
-        attack_scope='completion',detection_context='strip_prompt',attack_implementation='legacy non-pure split/join'))
+        attack_scope='completion',detection_context='strip_prompt'))
     print(json.dumps(aggregates,indent=2),flush=True)
 
 

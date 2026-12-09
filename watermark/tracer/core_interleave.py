@@ -89,20 +89,3 @@ def build_interleaver(
         offset=int(offset),
         records=records,
     )
-
-
-def logical_to_physical_order(plan: InterleavePlanV5) -> dict[int, list[int]]:
-    mapping: dict[int, list[int]] = {}
-    for record in plan.records:
-        mapping.setdefault(int(record.logical_symbol_index), []).append(int(record.physical_order))
-    return {
-        int(symbol_index): sorted(int(order) for order in orders)
-        for symbol_index, orders in mapping.items()
-    }
-
-
-def group_replicas_by_symbol(records) -> dict[int, list]:
-    grouped: dict[int, list] = {}
-    for record in records:
-        grouped.setdefault(int(record.logical_symbol_index), []).append(record)
-    return grouped

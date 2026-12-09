@@ -10,7 +10,7 @@ from pathlib import Path
 from statistics import mean
 
 DATASETS = ("c4", "cnn_dailymail")
-ATTACKS = ("word_delete_pure", "word_add_pure", "synonym_replace_pure", "copy_paste_pure")
+ATTACKS = ("word_delete", "word_add", "synonym_replace", "copy_paste")
 RATES = ("0p05", "0p10", "0p15")
 FIGURE_DATA = Path(__file__).with_name("data") / "figure3_recalibrated_plot_data.csv"
 

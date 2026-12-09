@@ -8,20 +8,17 @@ from pathlib import Path
 from typing import Any
 
 
-MAIN_METHODS = [
-    "MPAC",
-    "XMark",
-    "SegmentWM",
-    "BalanceMark",
-    "WaterMod",
-    "BucketAC_n8_R2",
-    "BucketAC_n12_R2",
-    "BucketAC_n8_R4",
-    "BucketAC_n12_R4",
+BASELINE_LABELS = ["MPAC_16bit", "SegmentWM_16bit", "BalanceMark_16bit", "WaterMod_16bit"]
+TRACER_LABELS = [
+    "tracer_16bit_n8_r2_t300",
+    "tracer_16bit_n12_r2_t512",
+    "tracer_16bit_n8_r4_t600",
+    "tracer_16bit_n12_r4_t900",
 ]
-WRONG_METHODS = ["MPAC", "SegmentWM", "BalanceMark", "WaterMod", "BucketAC_n8_R2"]
+MAIN_METHODS = BASELINE_LABELS + TRACER_LABELS
+WRONG_METHODS = BASELINE_LABELS + TRACER_LABELS[:1]
 DATASETS = ["c4", "cnn_dailymail"]
-ATTACKS = ["word_delete_pure", "word_add_pure", "synonym_replace_pure", "copy_paste_pure"]
+ATTACKS = ["word_delete", "word_add", "synonym_replace", "copy_paste"]
 RATES = [0.05, 0.10, 0.15]
 
 
@@ -98,10 +95,9 @@ def main() -> int:
                 correct = float(summary["blind_exact_recovery"])
                 conditional = float(summary["blind_accepted_wrong_given_failure"])
                 unconditional = float(summary["blind_accepted_wrong_rate"])
-                label = attack.removesuffix("_pure")
-                wide[f"{label}_correct"] = correct
-                wide[f"{label}_p_aw_given_fail"] = conditional
-                wide[f"{label}_accepted_wrong"] = unconditional
+                wide[f"{attack}_correct"] = correct
+                wide[f"{attack}_p_aw_given_fail"] = conditional
+                wide[f"{attack}_accepted_wrong"] = unconditional
                 correct_values.append(correct)
                 wrong_values.append(unconditional)
                 wrong_long.append(

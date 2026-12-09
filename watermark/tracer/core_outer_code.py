@@ -4,103 +4,7 @@ from dataclasses import dataclass
 
 
 GF16_PRIMITIVE_POLY = 0b10011
-GF16_FIELD_SIZE = 16
-GF16_MASK = GF16_FIELD_SIZE - 1
 GF256_PRIMITIVE_POLY = 0b100011101
-
-
-def gf16_add(a: int, b: int) -> int:
-    return int(a) ^ int(b)
-
-
-def gf16_mul(a: int, b: int) -> int:
-    x = int(a) & GF16_MASK
-    y = int(b) & GF16_MASK
-    out = 0
-    while y:
-        if y & 1:
-            out ^= x
-        y >>= 1
-        x <<= 1
-        if x & GF16_FIELD_SIZE:
-            x ^= GF16_PRIMITIVE_POLY
-    return out & GF16_MASK
-
-
-def gf16_pow(a: int, exponent: int) -> int:
-    if exponent < 0:
-        raise ValueError("GF(16) exponent must be non-negative.")
-    result = 1
-    base = int(a) & GF16_MASK
-    power = int(exponent)
-    while power > 0:
-        if power & 1:
-            result = gf16_mul(result, base)
-        base = gf16_mul(base, base)
-        power >>= 1
-    return result
-
-
-def gf16_inv(a: int) -> int:
-    value = int(a) & GF16_MASK
-    if value == 0:
-        raise ZeroDivisionError("GF(16) inverse is undefined for zero.")
-    # In GF(16), a^(2^4 - 2) == a^-1.
-    return gf16_pow(value, 14)
-
-
-def gf16_div(a: int, b: int) -> int:
-    return gf16_mul(int(a), gf16_inv(int(b)))
-
-
-def gf16_poly_eval(coefficients: list[int], x: int) -> int:
-    acc = 0
-    power = 1
-    for coeff in coefficients:
-        acc = gf16_add(acc, gf16_mul(int(coeff), power))
-        power = gf16_mul(power, int(x))
-    return acc
-
-
-def _solve_linear_system_gf16(matrix: list[list[int]], vector: list[int]) -> list[int]:
-    if len(matrix) != len(vector):
-        raise ValueError("GF(16) system must be square.")
-    n = len(matrix)
-    aug = [list(row) + [int(vector[idx]) & GF16_MASK] for idx, row in enumerate(matrix)]
-
-    pivot_row = 0
-    for col in range(n):
-        pivot = None
-        for row in range(pivot_row, n):
-            if aug[row][col] != 0:
-                pivot = row
-                break
-        if pivot is None:
-            continue
-
-        if pivot != pivot_row:
-            aug[pivot_row], aug[pivot] = aug[pivot], aug[pivot_row]
-
-        inv_pivot = gf16_inv(aug[pivot_row][col])
-        aug[pivot_row] = [gf16_mul(value, inv_pivot) for value in aug[pivot_row]]
-
-        for row in range(n):
-            if row == pivot_row:
-                continue
-            factor = aug[row][col]
-            if factor == 0:
-                continue
-            aug[row] = [
-                gf16_add(aug[row][idx], gf16_mul(factor, aug[pivot_row][idx]))
-                for idx in range(n + 1)
-            ]
-        pivot_row += 1
-        if pivot_row >= n:
-            break
-
-    if pivot_row != n:
-        raise ValueError("GF(16) matrix is singular.")
-    return [int(aug[row][n]) & GF16_MASK for row in range(n)]
 
 
 @dataclass
@@ -318,16 +222,4 @@ class GF2mOuterCodec:
             ok=True,
             status="ok",
             observed_symbol_count=len(known_points),
-        )
-
-
-class GF16OuterCodec(GF2mOuterCodec):
-    """Small GF(16) evaluation code tailored for V3/V4 compatibility."""
-
-    def __init__(self, payload_symbols: int, codeword_symbols: int) -> None:
-        super().__init__(
-            payload_symbols=payload_symbols,
-            codeword_symbols=codeword_symbols,
-            symbol_bits=4,
-            primitive_poly=GF16_PRIMITIVE_POLY,
         )

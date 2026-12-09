@@ -600,8 +600,6 @@ def assess_quality_from_records(
         _validate_jsonl_against_csv(records_path, rows)
     else:
         rows = _read_csv(records_path)
-        if source_config.get("algorithm") == "PacketMark":
-            print("[Warning] No original JSONL found; legacy CSV escaping may change text.", file=sys.stderr)
     if max_records is not None:
         rows = rows[: max(0, int(max_records))]
     if not rows:

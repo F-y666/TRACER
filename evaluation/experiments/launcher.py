@@ -16,7 +16,7 @@ from evaluation.dataset import DATASET_SPECS
 REPO = Path(__file__).resolve().parents[2]
 DATASETS = {"c4": 500, "cnn_dailymail": 200}
 BITS = (16, 32, 64, 128)
-ATTACKS = ("word_delete_pure", "word_add_pure", "synonym_replace_pure", "copy_paste_pure")
+ATTACKS = ("word_delete", "word_add", "synonym_replace", "copy_paste")
 RATES = (.05, .10, .15)
 
 

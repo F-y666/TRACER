@@ -17,8 +17,8 @@ Environment:
   OUTPUT_ROOT      Result root (default: evaluation/results/segment)
   DRY_RUN          1 prints the planned work without creating files or loading models
   QUALITY_GPU_IDS  GPUs for one quality process; defaults to all GPU_IDS
-  ATTACKS          Space/comma-separated replay attacks; default: word_delete_pure
-                   word_add_pure synonym_replace_pure (optional: copy_paste_pure)
+  ATTACKS          Space/comma-separated replay attacks; default: word_delete
+                   word_add synonym_replace (optional: copy_paste)
 
 all runs clean + robust only. Quality is a separate, serial stage because its
 14B PPL model can use several GPUs. Run STAGE=quality after clean completes.
@@ -44,7 +44,7 @@ GPU_IDS="${GPU_IDS:-0}"
 STAGE="${STAGE:-all}"
 OUTPUT_ROOT="${OUTPUT_ROOT:-evaluation/results/segment}"
 DRY_RUN="${DRY_RUN:-0}"
-ATTACKS="${ATTACKS:-word_delete_pure word_add_pure synonym_replace_pure}"
+ATTACKS="${ATTACKS:-word_delete word_add synonym_replace}"
 # Fix the main-result policy, even if the caller's environment used legacy.
 export MARKLLM_SEGMENTWM_RS_POLICY=paper
 case "${STAGE}" in all|clean|robust|quality|summary) ;; *) echo "Invalid STAGE=${STAGE}" >&2; exit 2 ;; esac
@@ -78,7 +78,7 @@ validate_gpu_ids QUALITY_GPU_IDS "${QUALITY_GPU_POOL[@]}"
 QUALITY_VISIBLE="$(IFS=,; echo "${QUALITY_GPU_POOL[*]}")"
 JOBS=(none:0)
 for attack in "${ATTACK_LIST[@]}"; do
-  case "${attack}" in word_delete_pure|word_add_pure|synonym_replace_pure|copy_paste_pure) ;;
+  case "${attack}" in word_delete|word_add|synonym_replace|copy_paste) ;;
     *) echo "Unsupported ATTACKS entry: ${attack}" >&2; exit 2 ;;
   esac
   for ratio in 0.05 0.10 0.15; do JOBS+=("${attack}:${ratio}"); done

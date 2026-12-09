@@ -70,7 +70,6 @@ def generate_layout(args, dataset, bits, n, replicas, budget):
     command = evaluator("assess_detectability") + generation_args(
         args, dataset, bits, budget, args.output_root / layout / dataset
     ) + [
-        "--ac_print_step_stats", "false",
         "--sample_start", str(args.sample_start),
         "--ac_variant", "profiled_robust", "--ac_profile", "v5_syncblock",
         "--ac_v5_auto_length_params", "false", "--ac_block_symbol_bits", "8",
@@ -226,7 +225,7 @@ def ablation(args):
     for dataset in selected_datasets(args):
         for variant in args.variants or modes:
             out = args.output_root / "generated" / args.kind / dataset / variant
-            base = generation_args(args, dataset, 32, args.budget, out) + ["--ac_print_step_stats", "false"]
+            base = generation_args(args, dataset, 32, args.budget, out)
             if args.kind == "core":
                 command = evaluator("assess_detectability") + base + [
                     "--ac_variant", "raw_bits", "--ac_prob_mode", variant,
@@ -278,7 +277,6 @@ def sensitivity(args):
             root = args.output_root / "generated" / dataset / label
             settings = [
                 "--ac_M", str(buckets), "--ac_anchor_length", str(anchor), "--ac_robust_ablation", "full",
-                "--ac_print_step_stats", "false",
             ]
             if buckets == 16:
                 settings.extend(["--ac_kmax", str(args.m16_kmax)])

@@ -51,7 +51,6 @@ def _collect_ac_config_overrides(args: argparse.Namespace) -> dict[str, object]:
         "ac_v5_layout_search_radius": "v5_layout_search_radius",
         "ac_v5_layout_fallback_radius": "v5_layout_fallback_radius",
         "ac_robust_ablation": "ac_robust_ablation",
-        "ac_print_step_stats": "print_step_stats",
     }
     overrides: dict[str, object] = {}
     for arg_name, config_name in mapping.items():
@@ -150,7 +149,7 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(parents=[pre_parser])
     parser.add_argument("--algorithm", choices=list(TARGET_ALGORITHMS), default="SegmentWM")
-    parser.add_argument("--attack", type=str, default="word_delete_pure")
+    parser.add_argument("--attack", type=str, default="word_delete")
     parser.add_argument("--dataset", type=str, choices=["auto", *DATASET_SPECS.keys()], default="auto")
     parser.add_argument("--model_path", type=str, default=None)
     parser.add_argument("--data_path", type=str, default=None)
@@ -203,7 +202,6 @@ if __name__ == "__main__":
     parser.add_argument("--ac_v5_layout_min_gap_tokens", type=int, default=None)
     parser.add_argument("--ac_v5_layout_search_radius", type=int, default=None)
     parser.add_argument("--ac_v5_layout_fallback_radius", type=int, default=None)
-    parser.add_argument("--ac_print_step_stats", type=_str2bool, default=None)
     parser.add_argument("--net_secret_bit_length", type=int, default=None)
     parser.add_argument("--net_secret_seed", type=str, default=None)
     parser.add_argument(
